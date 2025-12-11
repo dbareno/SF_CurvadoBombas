@@ -1,0 +1,14 @@
+application:
+  name: My Python Project
+  version: 1.0.0
+  description: A basic Python project structure
+  author: Your Name
+  settings:
+    debug: true
+    log_level: INFO
+    database:
+      host: localhost
+      port: 5432
+      user: your_user
+      password: your_password
+      name: your_database
