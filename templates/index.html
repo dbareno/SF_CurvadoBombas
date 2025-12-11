@@ -72,6 +72,7 @@
 
         <div class="controls">
             <button class="btn-primary" onclick="startDemo()">Iniciar Demo</button>
+            <button class="btn-secondary" onclick="stopDemo()">Detener Demo</button>
         </div>
 
         <div class="video-container">
@@ -148,6 +149,13 @@
                 currentIndex = (currentIndex + 1) % images.length;
                 updateDisplay();
             }, 2000);
+        }
+
+        function stopDemo() {
+            if (intervalId) {
+                clearInterval(intervalId);
+                intervalId = null;
+            }
         }
     </script>
 </body>
