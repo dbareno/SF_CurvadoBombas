@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SF Curvado Bombas - Demo</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+    <div class="container">
+        <header>
+            <h1>SF Curvado Bombas</h1>
+            <div class="subtitle">Controlar el proceso de curvado de forma autónoma potenciada por la IA</div>
+        </header>
+
+        <section class="experience-section">
+            <h3>Nivel de Experiencia Requerido</h3>
+            <div class="progress-container">
+                <div class="step completed">Practicante</div>
+                <div class="line completed"></div>
+                <div class="step completed">Trainee</div>
+                <div class="line completed"></div>
+                <div class="step completed">Semi Junior</div>
+                <div class="line completed"></div>
+                <div class="step completed">Junior</div>
+                <div class="line completed"></div>
+                <div class="step active-target">Semi Senior</div>
+                <div class="line"></div>
+                <div class="step">Senior</div>
+            </div>
+        </section>
+
+        <!-- Oven Visualizer -->
+        <div class="oven-container">
+            <div id="mainStatus" class="status-message on">RESISTENCIAS SELECCIONADAS ENCENDIDAS</div>
+
+            <div class="zones-wrapper">
+                <!-- Techo -->
+                <div class="zone-row p-top">
+                    <div class="zone-label">Techo</div>
+                    <div class="indicators">
+                        <div id="t-left" class="resistor on">Izq</div>
+                        <div id="t-center" class="resistor on">Centro</div>
+                        <div id="t-right" class="resistor on">Der</div>
+                    </div>
+                </div>
+
+                <div class="bottom-part">
+                    <!-- Fondo 1 -->
+                    <div class="zone-row">
+                        <div class="zone-label">Fondo 1 (Izq)</div>
+                        <div class="indicators">
+                            <div id="f1-left" class="resistor on">Izq</div>
+                            <div id="f1-center" class="resistor on">Centro</div>
+                            <div id="f1-right" class="resistor on">Der</div>
+                        </div>
+                    </div>
+                    <!-- Fondo 2 -->
+                    <div class="zone-row">
+                        <div class="zone-label">Fondo 2 (Der)</div>
+                        <div class="indicators">
+                            <div id="f2-left" class="resistor on">Izq</div>
+                            <div id="f2-center" class="resistor on">Centro</div>
+                            <div id="f2-right" class="resistor on">Der</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="controls">
+            <button class="btn-primary" onclick="startDemo()">Iniciar Demo</button>
+        </div>
+
+        <div class="video-container">
+            <div class="video-box">
+                <h4>Original</h4>
+                <img id="originalImg" src="/demo_images/demo1.png" alt="Original">
+            </div>
+            <div class="video-box">
+                <h4>Procesado</h4>
+                <img id="processedImg" src="/debug_output/result_demo1.png" alt="Procesado">
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const images = [
+            { original: 'demo1.png', processed: 'result_demo1.png' },
+            { original: 'demo2.png', processed: 'result_demo2.png' },
+            { original: 'demo3.png', processed: 'result_demo3.png' },
+            { original: 'demo4.jpg', processed: 'result_demo4.jpg' }
+        ];
+
+        let currentIndex = 0;
+        let intervalId = null;
+
+        function updateDisplay() {
+            const current = images[currentIndex];
+            document.getElementById('originalImg').src = '/demo_images/' + current.original;
+            document.getElementById('processedImg').src = '/debug_output/' + current.processed;
+
+            const mainStatus = document.getElementById('mainStatus');
+            const centerResistors = ['t-center', 'f1-center', 'f2-center'];
+            const allResistors = ['t-left', 't-center', 't-right', 'f1-left', 'f1-center', 'f1-right', 'f2-left', 'f2-center', 'f2-right'];
+
+            // Logic:
+            if (currentIndex === 3) {
+                // Demo 4 (Last) -> All OFF
+                mainStatus.textContent = "TODAS LAS RESISTENCIAS APAGADAS";
+                mainStatus.className = "status-message off";
+
+                allResistors.forEach(id => {
+                    document.getElementById(id).className = 'resistor off';
+                });
+
+            } else if (currentIndex === 2) {
+                // Demo 3 -> Center OFF
+                mainStatus.textContent = "RESISTENCIAS SELECCIONADAS APAGADAS";
+                mainStatus.className = "status-message off";
+
+                allResistors.forEach(id => {
+                    const el = document.getElementById(id);
+                    if (centerResistors.includes(id)) {
+                        el.className = 'resistor off';
+                    } else {
+                        el.className = 'resistor on';
+                    }
+                });
+
+            } else {
+                // Demo 1 and 2 -> All ON
+                mainStatus.textContent = "RESISTENCIAS SELECCIONADAS ENCENDIDAS";
+                mainStatus.className = "status-message on";
+
+                // All ON
+                allResistors.forEach(id => {
+                    document.getElementById(id).className = 'resistor on';
+                });
+            }
+        }
+
+        function startDemo() {
+            if (intervalId) return;
+            intervalId = setInterval(() => {
+                currentIndex = (currentIndex + 1) % images.length;
+                updateDisplay();
+            }, 2000);
+        }
+    </script>
+</body>
+
+</html>
