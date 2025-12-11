@@ -129,4 +129,4 @@ def process_video_file(input_path, output_path):
     print("Processing complete.")
 
 if __name__ == '__main__':
-    app.run(debug=True, port=5100)
+    app.run(host='0.0.0.0', debug=True, port=5100)
