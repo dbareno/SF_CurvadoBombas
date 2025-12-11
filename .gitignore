@@ -8,7 +8,6 @@ ipython.html
 *.json
 PyWhatKit_DB.txt
 *.env
-*.png
 /node_modules
 /.wwebjs_auth
 /.wwebjs_cache
