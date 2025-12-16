@@ -2,9 +2,10 @@ import os
 import cv2
 import time
 import numpy as np
-from flask import Flask, render_template, request, send_from_directory, jsonify
+from flask import Flask, render_template, request, send_from_directory, jsonify, Response
 from werkzeug.utils import secure_filename
 from src.functions.analyzer import ContourAnalyzer
+from src.functions.camera_connector import get_rpi_stream_connection
 from data_loader.config import Config
 
 app = Flask(__name__)
@@ -27,6 +28,52 @@ except Exception as e:
 @app.route('/')
 def index():
     return render_template('index.html')
+
+@app.route('/live_feed')
+def live_feed():
+    """Video streaming route for RPi camera."""
+    return Response(generate_frames(), mimetype='multipart/x-mixed-replace; boundary=frame')
+
+def generate_frames():
+    """Generator function for streaming processed video frames."""
+    # Connect to camera with specific IP
+    camera = get_rpi_stream_connection("172.16.51.73")
+    if not camera:
+        print("Could not connect to RPi Camera")
+        return
+
+    while True:
+        ret, frame = camera.get_frame()
+        if not ret:
+            print("Lost connection to camera frame")
+            break
+            
+        # Process frame
+        if analyzer:
+            try:
+                # We replicate the processing steps to get visual feedback
+                combined_mask = analyzer.create_combined_mask(frame)
+                processed_mask = analyzer.process_mask(combined_mask)
+                analyzer.find_contours(processed_mask)
+                analyzer.calculate_distances()
+                final_frame = analyzer.draw_results(frame)
+            except Exception as e:
+                print(f"Error processing frame: {e}")
+                final_frame = frame
+        else:
+            final_frame = frame
+
+        # Encode frame
+        ret, buffer = cv2.imencode('.jpg', final_frame)
+        if not ret:
+            continue
+            
+        frame_bytes = buffer.tobytes()
+        
+        yield (b'--frame\r\n'
+               b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
+    
+    camera.release()
 
 @app.route('/upload', methods=['POST'])
 def upload_video():
@@ -97,24 +144,9 @@ def process_video_file(input_path, output_path):
         processed_mask = analyzer.process_mask(combined_mask)
         analyzer.find_contours(processed_mask)
         
-        # Draw results
+        # Draw results (reuse logic somewhat, or keep simple)
         if len(analyzer.contours) >= 2:
             analyzer.calculate_distances()
-            img_drawn = analyzer.draw_results(processed_mask)
-            
-            # Helper to visualize: We want to overlay the results on the original frame
-            # The analyzer.draw_results draws on the mask if gray or image if color.
-            # Let's customize it slightly here or just use what we have.
-            # analyzer.draw_results actually creates a new image usually based on input.
-            # Let's look at analyzer.draw_results implementation again.
-            # It copies the input image. If we pass the original frame, it handles it?
-            # analyzer.draw_results(processed_mask) draws on the mask (converted to BGR).
-            # We want to draw on the ORIGINAL FRAME.
-            
-            # Let's manually draw on the frame to be safe and clear, reusing logic if possible
-            # But analyzer stores state (contours, distances).
-            # So we can just call draw_results passing the FRAME.
-            
             final_frame = analyzer.draw_results(frame)
         else:
             final_frame = frame
