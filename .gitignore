@@ -12,3 +12,6 @@ PyWhatKit_DB.txt
 /.wwebjs_auth
 /.wwebjs_cache
 *.faiss
+*.jpg
+*.png
+*.jpeg
