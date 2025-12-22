@@ -55,7 +55,7 @@ class RPICamera:
             self.cap.release()
 
 # Función helper para uso rápido
-def get_rpi_stream_connection(ip="169.254.164.244"):
+def get_rpi_stream_connection(ip="172.16.50.181"): #169.254.164.244
     # Configuración por defecto común para mjpg-streamer
     # Si la Pi usa otro sistema (como libcamera-vid con RTSP), cambiar aquí.
     # Ejemplo RTSP: cam = RPICamera(ip, port="8554", protocol="rtsp", resource="stream")
