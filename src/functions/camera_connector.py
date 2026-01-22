@@ -1,8 +1,46 @@
+"""
+SECUECNIA DE CODIGO PARA LA RASPBERRY PI:
+Para utilizar este conector, debes ejecutar un script en la Raspberry Pi que emita el video.
+Crea un archivo (ej: `stream_server.py`) en la Raspberry con el siguiente contenido:
+
+```python
+import cv2
+from flask import Flask, Response
+
+app = Flask(__name__)
+# Inicializar la cámara (0 es usualmente la cámara USB o CSI predeterminada)
+camera = cv2.VideoCapture(0)
+camera.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+
+def generate_frames():
+    while True:
+        success, frame = camera.read()
+        if not success:
+            break
+        ret, buffer = cv2.imencode('.jpg', frame)
+        frame = buffer.tobytes()
+        yield (b'--frame\r\n'
+               b'Content-Type: image/jpeg\r\n\r\n' + frame + b'\r\n')
+
+@app.route('/')
+def video_feed():
+    # Esta ruta responde a la raiz, funcionando para '?action=stream' tambien
+    return Response(generate_frames(), mimetype='multipart/x-mixed-replace; boundary=frame')
+
+if __name__ == '__main__':
+    # Escuchar en todas las interfaces en el puerto 5300
+    app.run(host='0.0.0.0', port=5300, threaded=True)
+```
+
+Requisitos en Raspberry Pi:
+pip install flask opencv-python-headless
+"""
 import cv2
 import time
 
 class RPICamera:
-    def __init__(self, ip_address: str, port: str = "8080", protocol: str = "http", resource: str = "?action=stream"):
+    def __init__(self, ip_address: str, port: str = "8080", protocol: str = "http"):
         """
         Inicializa la conexión con la cámara de la Raspberry Pi.
         
@@ -15,7 +53,6 @@ class RPICamera:
         self.ip = ip_address
         self.port = port
         self.protocol = protocol
-        self.resource = resource
         self.cap = None
         self.url = self._build_url()
 
@@ -23,12 +60,12 @@ class RPICamera:
         # Construir la URL completa basada en los parámetros
         if self.protocol == "rtsp":
             # Ejemplo: rtsp://172.16.50.102:8554/stream
-            return f"rtsp://{self.ip}:{self.port}/{self.resource.lstrip('/')}"
+            return f"rtsp://{self.ip}:{self.port}"
         elif self.protocol == "http":
             # Ejemplo: http://172.16.50.102:8080/?action=stream
-            return f"http://{self.ip}:{self.port}/{self.resource.lstrip('/')}"
+            return f"http://{self.ip}:{self.port}"
         else:
-            return f"{self.protocol}://{self.ip}:{self.port}/{self.resource}"
+            return f"{self.protocol}://{self.ip}:{self.port}"
 
     def connect(self):
         """Intenta abrir la conexión con el stream de video."""
@@ -55,12 +92,12 @@ class RPICamera:
             self.cap.release()
 
 # Función helper para uso rápido
-def get_rpi_stream_connection(ip="172.16.50.181"): #169.254.164.244
+def get_rpi_stream_connection(ip): #169.254.164.244 #="172.16.50.51"
     # Configuración por defecto común para mjpg-streamer
     # Si la Pi usa otro sistema (como libcamera-vid con RTSP), cambiar aquí.
     # Ejemplo RTSP: cam = RPICamera(ip, port="8554", protocol="rtsp", resource="stream")
     
-    cam = RPICamera(ip, port="5000", protocol="http", resource="?action=stream")
+    cam = RPICamera(ip, port="5310", protocol="http")
     if cam.connect():
         return cam
     else:
