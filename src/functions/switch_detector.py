@@ -7,9 +7,9 @@ class SwitchStateAnalyzer:
     def __init__(self):
         print("Iniciando SwitchAnalyzer para detección de estado de interruptores...")
         # Parámetros configurables
-        self.min_area = 1000  
-        self.max_area = 8000 
-        self.threshold_value = 80 # Ajustado para detectar negro sobre gris/blanco
+        self.min_area = 400  # Reducido para detectar switches más pequeños/lejanos
+        self.max_area = 10000 # Aumentado por si acaso
+        self.threshold_value = 80 
         
     def preprocess_image(self, image: np.ndarray) -> np.ndarray:
         """Convierte la imagen a escala de grises y aplica filtros."""
@@ -51,12 +51,17 @@ class SwitchStateAnalyzer:
                 x, y, w, h = cv2.boundingRect(cnt)
                 
                 aspect_ratio = float(w) / h
-                # Filtramos formas que no sean aprox cuadradas/circulares
-                if 0.6 < aspect_ratio < 1.4:
+                # Filtramos formas
+                # Ampliamos rango para tolerar switches vistos de ángulo o con sombras
+                if 0.4 < aspect_ratio < 2.2:
                     
                     # Analizar color para descartar luces verdes
                     roi_color = image[y:y+h, x:x+w]
                     if self.is_green_indicator(roi_color, cnt):
+                        continue
+                    
+                    # Analizar color para descartar señal amarilla (triangulo de riesgo)
+                    if self.is_yellow_sign(roi_color):
                         continue
 
                     # Analizar orientación basado en la forma (minAreaRect/fitEllipse)
@@ -141,27 +146,76 @@ class SwitchStateAnalyzer:
         
         return switches
 
+    def is_yellow_sign(self, roi_color: np.ndarray) -> bool:
+        """
+        Determina si el objeto es una señal amarilla (ej. riesgo electrico) para descartarla.
+        """
+        if roi_color.size == 0: return False
+        
+        hsv = cv2.cvtColor(roi_color, cv2.COLOR_BGR2HSV)
+        
+        # Rango Amarillo en HSV
+        lower_yellow = np.array([15, 100, 100])
+        upper_yellow = np.array([35, 255, 255])
+        
+        mask = cv2.inRange(hsv, lower_yellow, upper_yellow)
+        
+        total = roi_color.shape[0] * roi_color.shape[1]
+        if total == 0: return False
+        
+        ratio = cv2.countNonZero(mask) / total
+        
+        # Si tiene mucho amarillo, es la señal
+        return ratio > 0.20
+
     def is_green_indicator(self, roi_color: np.ndarray, contour) -> bool:
         """
-        Determina si el objeto es un indicador verde basándose en color y forma (circularidad).
+        Determina si el objeto es un indicador verde basándose en color y forma.
+        Mejorado para detectar verdes oscuros usando HSV.
         """
-        # 1. Filtro por Color (Verde)
-        avg_color = np.mean(roi_color, axis=(0, 1))
-        b, g, r = avg_color
-        is_green = (g > r * 1.1) and (g > b * 1.1) and (g > 50)
-        
-        if is_green:
-            return True
+        if roi_color.size == 0:
+            return False
 
-        # 2. Filtro por Circularidad (Los indicadores suelen ser muy circulares)
+        # Convertir a HSV para mejor segmentación de color
+        hsv = cv2.cvtColor(roi_color, cv2.COLOR_BGR2HSV)
+        
+        # Rango de Verde en HSV (OpenCV Hue es 0-180)
+        # Verde suele estar entre 35 y 85.
+        # Permitimos baja luminosidad (Value) para detectar verdes oscuros (e.g. Value >= 20)
+        # Saturation >= 20 para asegurar que tenga algo de "color" y no sea gris/negro puro
+        lower_green = np.array([35, 20, 20])
+        upper_green = np.array([95, 255, 255])
+        
+        mask = cv2.inRange(hsv, lower_green, upper_green)
+        
+        total_pixels = roi_color.shape[0] * roi_color.shape[1]
+        if total_pixels == 0: return False
+        
+        ratio = cv2.countNonZero(mask) / total_pixels
+        
+        # Si una parte significativa es verde (incluso oscuro), es un indicador
+        if ratio > 0.20: # >20% de pixeles en rango verde
+            return True
+            
+        # Analisis de forma (Circularidad)
         perimeter = cv2.arcLength(contour, True)
         if perimeter == 0: return False
         area = cv2.contourArea(contour)
         circularity = 4 * np.pi * (area / (perimeter * perimeter))
         
-        # Si es muy circular (>0.8) y un poco verde o brillante, probablemente es luz
-        if circularity > 0.82:
-            return True
+        # Los indicadores son botones circulares. Los switches suelen ser perillas (menos circulares).
+        # Ajustamos el umbral para ser estricto con la circularidad si no detectamos color claro.
+        if circularity > 0.85:
+             # Verificación secundaria: Si es muy circular, asegurémonos que NO sea negro profundo (switch)
+             # Los indicadores "apagados" (verde oscuro) tienen algo de color/saturación comparado con negro puro.
+             avg_sat = np.mean(hsv[:, :, 1])
+             avg_val = np.mean(hsv[:, :, 2])
+             
+             # Si es muy oscuro y sin saturación, podría ser un switch redondo (start button?)
+             # Pero asumimos switches son las perillas negras.
+             # Si es verde oscuro, la saturación suele mantenerse.
+             if avg_sat > 15: 
+                 return True
             
         return False
 
@@ -201,8 +255,9 @@ class SwitchStateAnalyzer:
         
         tilt = "Unknown"
         
-        # Vertical: Cerca de 0 o 180 (tolerancia 20 grados)
-        if (angle < 20) or (angle > 160):
+        # Vertical: Cerca de 0 o 180 (tolerancia ajustada a 25 grados)
+        # 20 era muy estricto (falsos ON), 35 muy laxo (falsos OFF en fila superior).
+        if (angle < 25) or (angle > 155):
             tilt = "Vertical"
         # Resto dividimos en Left/Right
         # < 90 Inclinado a derecha (/)
