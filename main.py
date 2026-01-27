@@ -1,19 +1,43 @@
 import argparse
+import os
 from data_loader.config import Config
-from functions.analyzer import ContourAnalyzer
-from functions.core import run_video_mode, run_images_mode
+from src.functions.analyzer import ContourAnalyzer, RTDETRAnalyzer, RoboflowAnalyzer
+from src.functions.core import run_video_mode, run_images_mode
 
 def main():
     # 1. Configuración de Argumentos de Consola
     parser = argparse.ArgumentParser(description="Sistema de Medición de Distancias YOLO")
     parser.add_argument('--mode', type=str, required=True, choices=['video', 'images'],
                         help="Modo de ejecución: 'video' para cámaras, 'images' para carpeta local")
+    parser.add_argument('--method', type=str, default='contour', choices=['contour', 'rtdetr', 'roboflow'],
+                        help="Metodo de analisis: 'contour' (tradicional), 'rtdetr', o 'roboflow'")
+    parser.add_argument('--model_path', type=str, default='rtdetr.pt',
+                        help="Ruta al archivo del modelo .pt (solo si usa rtdetr)")
+    parser.add_argument('--api_key', type=str, default=None,
+                        help="Roboflow API Key (solo si usa roboflow). O usar env var ROBOFLOW_API_KEY")
     
     args = parser.parse_args()
 
-    # 2. Inicializar Analizador (común para ambos modos)
+    # 2. Inicializar Analizador
     try:
-        analyzer = ContourAnalyzer()
+        if args.method == 'roboflow':
+            api_key = args.api_key or os.environ.get("ROBOFLOW_API_KEY")
+            if not api_key:
+                print("Error: Se requiere API Key para Roboflow. Use --api_key o setee ROBOFLOW_API_KEY.")
+                return
+            analyzer = RoboflowAnalyzer(api_key=api_key, model_id="horno2/2")
+            print(f"Usando Roboflow Analyzer")
+            
+        elif args.method == 'rtdetr':
+            if not os.path.exists(args.model_path):
+                print(f"Error: El modelo no existe en {args.model_path}")
+                return
+            analyzer = RTDETRAnalyzer(args.model_path)
+            print(f"Usando RT-DETR Analyzer con modelo: {args.model_path}")
+        else:
+            analyzer = ContourAnalyzer()
+            print("Usando Contour Analyzer (Tradicional)")
+            
     except Exception as e:
         print(f"Error crítico cargando el analizador: {e}")
         return
