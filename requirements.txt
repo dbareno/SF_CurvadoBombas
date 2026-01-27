@@ -5,3 +5,7 @@ matplotlib
 python-dotenv
 flask
 werkzeug
+ultralytics
+pyopenssl
+cryptography
+inference-sdk
