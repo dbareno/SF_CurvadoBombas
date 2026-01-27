@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mobile Scanner - SF Curvado</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: sans-serif;
+            background: #1a1a1a;
+            color: #eee;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        h2 {
+            margin: 10px 0;
+        }
+
+        .camera-container {
+            position: relative;
+            width: 100%;
+            max-width: 640px;
+            margin-bottom: 20px;
+        }
+
+        video {
+            width: 100%;
+            border-radius: 8px;
+            border: 2px solid #333;
+        }
+
+        #snapshot {
+            display: none;
+        }
+
+        .controls {
+            display: flex;
+            gap: 20px;
+            justify-content: center;
+            width: 100%;
+            margin-bottom: 20px;
+        }
+
+        button {
+            padding: 15px 30px;
+            border: none;
+            border-radius: 50px;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+
+        .btn-capture {
+            background: #00d2d3;
+            color: #fff;
+        }
+
+        .btn-capture:active {
+            background: #01a3a4;
+        }
+
+        .result-container {
+            width: 100%;
+            max-width: 640px;
+            text-align: center;
+        }
+
+        #resultImg {
+            width: 100%;
+            border-radius: 8px;
+            border: 2px solid #48dbfb;
+            display: none;
+        }
+
+        .info {
+            margin-top: 10px;
+            font-size: 1.1em;
+            color: #48dbfb;
+        }
+    </style>
+</head>
+
+<body>
+
+    <h2>Escáner de Distancia</h2>
+
+    <div class="camera-container">
+        <video id="video" autoplay playsinline></video>
+        <canvas id="snapshot"></canvas>
+    </div>
+
+    <div class="controls">
+        <button class="btn-capture" onclick="captureAndAnalyze()">CAPTURAR & ANALIZAR</button>
+    </div>
+
+    <div class="result-container">
+        <h3>Resultado:</h3>
+        <img id="resultImg" alt="Processed Image">
+        <div id="infoText" class="info">Esperando...</div>
+        <div id="debugLog"
+            style="font-size: 10px; color: #888; margin-top: 10px; text-align: left; max-height: 100px; overflow-y: auto;">
+        </div>
+    </div>
+
+    <script>
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('snapshot');
+        const resultImg = document.getElementById('resultImg');
+        const infoText = document.getElementById('infoText');
+        const debugLog = document.getElementById('debugLog');
+
+        function log(msg) {
+            console.log(msg);
+            debugLog.innerHTML += "<div>" + msg + "</div>";
+        }
+
+        // Camera Initialization
+        async function initCamera() {
+            log("Iniciando cámara...");
+
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                log("Error: navegador no soporta mediaDevices (¿Posible falta de HTTPS?)");
+                infoText.innerText = "Error: Falta HTTPS o navegador no compatible.";
+                return;
+            }
+
+            try {
+                // Try back camera first
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: {
+                        facingMode: "environment",
+                        width: { ideal: 1280 },
+                        height: { ideal: 720 }
+                    },
+                    audio: false
+                });
+                gotStream(stream);
+            } catch (err) {
+                log("Fallo cámara trasera: " + err.name + ". Probando default...");
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+                    gotStream(stream);
+                } catch (e) {
+                    log("Error fatal cámara: " + e.name + " - " + e.message);
+                    infoText.innerText = "No se pudo acceder a la cámara. Verifique permisos y HTTPS.";
+                }
+            }
+        }
+
+        function gotStream(stream) {
+            log("Stream obtenido. Configurando video...");
+            video.srcObject = stream;
+            video.onloadedmetadata = () => {
+                log(`Video listo: ${video.videoWidth}x${video.videoHeight}`);
+                video.play();
+                infoText.innerText = "Cámara lista. Encuadre y capture.";
+            };
+        }
+
+        function captureAndAnalyze() {
+            if (video.videoWidth === 0 || video.videoHeight === 0) {
+                infoText.innerText = "Cámara no iniciada. (Verifique log)";
+                return;
+            }
+
+            infoText.innerText = "Capturando y enviando...";
+
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+            const dataURL = canvas.toDataURL('image/jpeg', 0.8);
+
+            fetch('/analyze', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ image: dataURL })
+            })
+                .then(response => response.json())
+                .then(data => {
+                    if (data.success) {
+                        resultImg.style.display = 'block';
+                        resultImg.src = data.image;
+                        infoText.innerText = data.message;
+                        log("Análisis completado.");
+                    } else {
+                        infoText.innerText = "Error servidor: " + data.error;
+                        log("Error servidor: " + data.error);
+                    }
+                })
+                .catch(error => {
+                    log("Error de red: " + error);
+                    infoText.innerText = "Error de conexión con PC.";
+                });
+        }
+
+        // Start on load
+        window.addEventListener('load', initCamera);
+    </script>
+</body>
+
+</html>
