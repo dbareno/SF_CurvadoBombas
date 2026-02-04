@@ -9,3 +9,4 @@ ultralytics
 pyopenssl
 cryptography
 inference-sdk
+timm
