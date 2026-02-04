@@ -65,6 +65,28 @@
             background: #01a3a4;
         }
 
+        .controls-mode {
+            display: flex;
+            gap: 20px;
+            margin-bottom: 15px;
+            background: #333;
+            padding: 10px;
+            border-radius: 25px;
+        }
+
+        .mode-option {
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+
+        .mode-option input {
+            cursor: pointer;
+            width: 20px;
+            height: 20px;
+        }
+
         .result-container {
             width: 100%;
             max-width: 640px;
@@ -94,6 +116,49 @@
         <video id="video" autoplay playsinline></video>
         <canvas id="snapshot"></canvas>
     </div>
+
+    <div class="controls-mode">
+        <label class="mode-option">
+            <input type="radio" name="mode" value="tizas" checked onchange="toggleDistanceControl()">
+            <span>Tizas</span>
+        </label>
+        <label class="mode-option">
+            <input type="radio" name="mode" value="resistencias" onchange="toggleDistanceControl()">
+            <span>Resistencias</span>
+        </label>
+        <label class="mode-option" style="border-left: 1px solid #555; padding-left: 15px; margin-left: 5px;">
+            <input type="checkbox" id="viewDepthCheck" onchange="switchImage()">
+            <span style="color: #ff9f43;">Ver Profundidad</span>
+        </label>
+    </div>
+
+    <!-- Distance Slider (Only for Tizas) -->
+    <div id="distanceControl" style="width: 100%; max-width: 300px; margin-bottom: 20px;">
+        <label for="distRange" style="display: flex; justify-content: space-between; color: #ccc; margin-bottom: 5px;">
+            <span>Distancia al objeto:</span>
+            <span id="distValue" style="color: #00d2d3; font-weight: bold;">30 cm</span>
+        </label>
+        <input type="range" id="distRange" min="10" max="200" value="30" style="width: 100%;"
+            oninput="document.getElementById('distValue').innerText = this.value + ' cm'">
+    </div>
+
+    <!-- Camera Params Config -->
+    <details style="width: 100%; max-width: 300px; margin-bottom: 20px; color: #888;">
+        <summary style="cursor: pointer; margin-bottom: 10px;">Configuración de Cámara</summary>
+        <div
+            style="display: flex; flex-direction: column; gap: 10px; background: #222; padding: 10px; border-radius: 10px;">
+            <label style="display: flex; justify-content: space-between;">
+                <span>Focal Length (mm):</span>
+                <input type="number" id="focalLen" value="4.0" step="0.1" style="width: 60px;">
+            </label>
+            <label style="display: flex; justify-content: space-between;">
+                <span>Sensor Height (mm):</span>
+                <input type="number" id="sensorH" value="3.6" step="0.1" style="width: 60px;">
+            </label>
+            <small>Ajuste estos valores según las especificaciones de su celular para mejorar la precisión del cálculo
+                por distancia.</small>
+        </div>
+    </details>
 
     <div class="controls">
         <button class="btn-capture" onclick="captureAndAnalyze()">CAPTURAR & ANALIZAR</button>
@@ -163,6 +228,18 @@
             };
         }
 
+        let lastResultImg = null;
+        let lastDepthImg = null;
+
+        function switchImage() {
+            const showDepth = document.getElementById('viewDepthCheck').checked;
+            if (showDepth && lastDepthImg) {
+                resultImg.src = lastDepthImg;
+            } else if (lastResultImg) {
+                resultImg.src = lastResultImg;
+            }
+        }
+
         function captureAndAnalyze() {
             if (video.videoWidth === 0 || video.videoHeight === 0) {
                 infoText.innerText = "Cámara no iniciada. (Verifique log)";
@@ -178,16 +255,34 @@
 
             const dataURL = canvas.toDataURL('image/jpeg', 0.8);
 
+            // Get selected mode
+            const mode = document.querySelector('input[name="mode"]:checked').value;
+            // Get Distance
+            const dist_cm = document.getElementById('distRange').value;
+            const f_len = document.getElementById('focalLen').value;
+            const s_h = document.getElementById('sensorH').value;
+
             fetch('/analyze', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ image: dataURL })
+                body: JSON.stringify({
+                    image: dataURL,
+                    mode: mode,
+                    distance_cm: dist_cm,
+                    focal_len: f_len,
+                    sensor_h: s_h,
+                    view_depth: false // Always get normal analysis first
+                })
             })
                 .then(response => response.json())
                 .then(data => {
                     if (data.success) {
+                        lastResultImg = data.image;
+                        lastDepthImg = data.depth_image;
+
                         resultImg.style.display = 'block';
-                        resultImg.src = data.image;
+                        switchImage(); // Apply current toggle state
+
                         infoText.innerText = data.message;
                         log("Análisis completado.");
                     } else {
@@ -200,6 +295,19 @@
                     infoText.innerText = "Error de conexión con PC.";
                 });
         }
+
+        function toggleDistanceControl() {
+            const mode = document.querySelector('input[name="mode"]:checked').value;
+            const ctrl = document.getElementById('distanceControl');
+            if (mode === 'tizas') {
+                ctrl.style.display = 'block';
+            } else {
+                ctrl.style.display = 'none';
+            }
+        }
+
+        // Init visibility
+        toggleDistanceControl();
 
         // Start on load
         window.addEventListener('load', initCamera);
