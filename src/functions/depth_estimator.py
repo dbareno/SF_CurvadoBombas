@@ -1,6 +1,7 @@
 import torch
 import cv2
 import numpy as np
+import os
 
 class MidasDepthEstimator:
     def __init__(self, model_type="MiDaS_small"):
@@ -12,42 +13,83 @@ class MidasDepthEstimator:
         print(f"Loading MiDaS ({model_type}) on {self.device}...")
         
         try:
-            # Force reload to ensure dependencies are met if cached incorrectly
+            # First attempt: standard torch.hub (requires internet)
             self.midas = torch.hub.load("intel-isl/MiDaS", model_type, trust_repo=True)
+            self.midas_transforms = torch.hub.load("intel-isl/MiDaS", "transforms")
         except Exception as e:
             print(f"Error loading from torch.hub: {e}")
-            print("Attempting to load from local cache if available...")
-            self.midas = torch.hub.load("intel-isl/MiDaS", model_type, source='local')
+            local_path = os.path.join(os.getcwd(), "intel-isl", "MiDaS")
+            
+            if os.path.exists(local_path):
+                 print(f"Attempting to load from local path: {local_path}...")
+                 try:
+                     self.midas = torch.hub.load(local_path, model_type, source='local')
+                     self.midas_transforms = torch.hub.load(local_path, "transforms", source='local')
+                 except Exception as local_e:
+                     print(f"Local load failed: {local_e}")
+                     raise local_e
+            else:
+                 print("Local MiDaS repository not found. Depth estimation will be unavailable.")
+                 raise e
 
         self.midas.to(self.device)
         self.midas.eval()
         
-        # Load Transforms
-        midas_transforms = torch.hub.load("intel-isl/MiDaS", "transforms")
+        # Select appropriate transform
         if model_type == "MiDaS_small":
-            self.transform = midas_transforms.small_transform
+            self.transform = self.midas_transforms.small_transform
         else:
-            self.transform = midas_transforms.dpt_transform
+            self.transform = self.midas_transforms.dpt_transform
 
-    def predict_depth(self, image: np.ndarray) -> np.ndarray:
+    def predict_depth(self, image: np.ndarray, use_flip_aug: bool = True) -> np.ndarray:
         """
-        Returns a relative inverse depth map (values are arbitrary, higher = closer).
+        Returns a relative inverse depth map in float32.
         """
         img_rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+        
+        # 1. Preparar batch
         input_batch = self.transform(img_rgb).to(self.device)
+        
+        if use_flip_aug:
+            img_flipped = cv2.flip(img_rgb, 1)
+            input_flip = self.transform(img_flipped).to(self.device)
+            input_batch = torch.cat([input_batch, input_flip], dim=0)
 
         with torch.no_grad():
             prediction = self.midas(input_batch)
             
-            # Resize to original image resolution
+            # 2. Redimensionar
             prediction = torch.nn.functional.interpolate(
                 prediction.unsqueeze(1),
                 size=img_rgb.shape[:2],
                 mode="bicubic",
                 align_corners=False,
-            ).squeeze()
+            ).squeeze(1)
 
-        return prediction.cpu().numpy()
+            if use_flip_aug:
+                pred_normal = prediction[0]
+                pred_flipped = torch.flip(prediction[1], dims=[1])
+                prediction = (pred_normal + pred_flipped) / 2.0
+            else:
+                prediction = prediction.squeeze()
+
+        depth_map = prediction.cpu().numpy()
+        
+        # 3. Refinamiento Seguro (Evita el error de ximgproc)
+        try:
+            if hasattr(cv2, 'ximgproc'):
+                # Si tienes la versión contrib, usamos el filtro guiado (mejor calidad)
+                d_min, d_max = depth_map.min(), depth_map.max()
+                d_norm = ((depth_map - d_min) / (d_max - d_min + 1e-6) * 255).astype(np.uint8)
+                refined = cv2.ximgproc.guidedFilter(guide=image, src=d_norm, radius=8, eps=50)
+                # Volver a escala original float
+                return (refined.astype(np.float32) / 255.0) * (d_max - d_min) + d_min
+            else:
+                # Fallback: Suavizado bilateral para preservar bordes si no hay ximgproc
+                return cv2.bilateralFilter(depth_map.astype(np.float32), 9, 75, 75)
+        except Exception as e:
+            print(f"Refinement failed, returning raw depth: {e}")
+            return depth_map
 
     def get_metric_depth(self, image: np.ndarray, known_distance_mm: float, ref_point: tuple = None) -> np.ndarray:
         """
