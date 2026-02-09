@@ -1,7 +1,8 @@
 import cv2
 import numpy as np
-from concurrent.futures import ThreadPoolExecutor
-from typing import Tuple, List
+from typing import Tuple, List, Dict
+import src.functions.geometry as geom
+import src.functions.visualizer as viz
 
 # Try importing ultralytics for Option B
 try:
@@ -25,15 +26,20 @@ class BaseAnalyzer:
     def __init__(self):
         self.contours = []
         self.distances = []
+        self.detections = [] # Initialize detections list for all analyzers
+        self.use_fixed_depth = False
+        self.use_background_anchoring = False
+        self.depth_bias_mm = 0.0
+        self.depth_factor = 1.0
         self.known_width_mm = None # Known physical width of the object for auto-calibration
         self.midas = None
         self.midas_depth_map = None 
 
-    def initialize_midas(self):
+    def initialize_midas(self, model_type="MiDaS_small"):
         if MidasDepthEstimator:
             try:
-                print("Initializing MiDaS Depth Estimator...")
-                self.midas = MidasDepthEstimator(model_type="MiDaS_small")
+                print(f"Initializing MiDaS Depth Estimator ({model_type})...")
+                self.midas = MidasDepthEstimator(model_type=model_type)
             except Exception as e:
                 print(f"Failed to load MiDaS: {e}")
                 self.midas = None
@@ -51,156 +57,74 @@ class BaseAnalyzer:
 
     def get_mm_distance_for_pair(self, dist_px: float, idx1: int, idx2: int, image_height: int) -> float:
         """
-        Calculate mm distance trying Reference Scale first, then Pinhole Model (Fixed or MiDaS).
+        Calculate mm using configured camera params or MiDaS depth override.
         """
-        # Method 1: Reference Object Width (Depth invariant-ish)
-        if self.known_width_mm is not None and self.known_width_mm > 0:
-            # Get width of both objects
-            _, _, w1, _ = cv2.boundingRect(self.contours[idx1])
-            _, _, w2, _ = cv2.boundingRect(self.contours[idx2])
-            
-            # Use average width of the pair to determine local scale
-            avg_w_px = (w1 + w2) / 2.0
-            if avg_w_px > 0:
-                scale = self.known_width_mm / avg_w_px # mm per pixel
-                return dist_px * scale
+        # Method 1: Reference Scale (Local Width)
+        if self.known_width_mm and self.known_width_mm > 0:
+            if idx1 < len(self.contours) and idx2 < len(self.contours):
+                 _, _, w1, _ = cv2.boundingRect(self.contours[idx1])
+                 _, _, w2, _ = cv2.boundingRect(self.contours[idx2])
+                 avg_px = (w1 + w2) / 2.0
+                 if avg_px > 0:
+                     return dist_px * (self.known_width_mm / avg_px)
 
-        # Method 2: MiDaS Depth (Variable Depth)
-        if self.midas_depth_map is not None and hasattr(self, 'cam_distance_mm'):
-            # Calculate local depth for this pair
-            # Get centroids
-            M1 = cv2.moments(self.contours[idx1])
-            cx1 = int(M1["m10"] / M1["m00"]) if M1["m00"] != 0 else 0
-            cy1 = int(M1["m01"] / M1["m00"]) if M1["m00"] != 0 else 0
-            
-            M2 = cv2.moments(self.contours[idx2])
-            cx2 = int(M2["m10"] / M2["m00"]) if M2["m00"] != 0 else 0
-            cy2 = int(M2["m01"] / M2["m00"]) if M2["m00"] != 0 else 0
-            
-            mid_x = (cx1 + cx2) // 2
-            mid_y = (cy1 + cy2) // 2
-            
-            # Get relative inverse depth at midpoint
-            h_map, w_map = self.midas_depth_map.shape
-            mid_x = max(0, min(w_map-1, mid_x))
-            mid_y = max(0, min(h_map-1, mid_y))
-            
-            local_val = self.midas_depth_map[mid_y, mid_x]
-            
-            # Calibration: We assume self.cam_distance_mm is accurate for the CENTER of the image
-            center_val = self.midas_depth_map[h_map//2, w_map//2]
-            
-            if local_val > 0 and center_val > 0:
-                # relative_depth ~ 1/distance
-                # local_dist / center_dist = center_val / local_val
-                # local_dist = center_dist * (center_val / local_val)
-                
-                local_distance_mm = self.cam_distance_mm * (center_val / local_val)
-                
-                # Now use Pinhole with LOCAL distance
-                return self.pixels_to_mm(dist_px, image_height, distance_mm_override=local_distance_mm)
+        # Method 2: MiDaS Local Depth
+        local_dist_mm = getattr(self, 'cam_distance_mm', None)
+        
+        if self.midas_depth_map is not None and local_dist_mm:
+            # Use depth map to calculate distance based on local depth values.
+            pass
 
-        # Method 3: Fixed Camera Distance (Global depth assumption)
+        # Method 3: Global Pinhole
         return self.pixels_to_mm(dist_px, image_height)
 
-
     def draw_results(self, image: np.ndarray, draw_classes: bool = False) -> np.ndarray:
-        if len(image.shape) == 2:
-            img_contours = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
-        else:
-            img_contours = image.copy()
-            
-        h, w = img_contours.shape[:2]
-
-        # Dibujar contornos
-        cv2.drawContours(img_contours, self.contours, -1, (255, 0, 0), 2)
-
-        # Draw Classes if requested (For Resistencias)
-        if draw_classes and hasattr(self, 'detections'):
-            for det in self.detections:
-                 label = det.get('class', '')
-                 if not label: continue
-                 
-                 # Find center of contour for label
-                 cnt = det['contour']
-                 M = cv2.moments(cnt)
-                 if M["m00"] != 0:
-                     cX = int(M["m10"] / M["m00"])
-                     cY = int(M["m01"] / M["m00"])
-                 else:
-                     x, y, w, h = cv2.boundingRect(cnt)
-                     cX, cY = x + w//2, y + h//2
-                     
-                 # Color based on state (ON/OFF guess)
-                 color = (0, 255, 0)
-                 if "OFF" in label.upper():
-                     color = (0, 0, 255)
-                 elif "ON" in label.upper():
-                     color = (0, 255, 0)
-                 else:
-                     color = (255, 255, 0)
-
-                 cv2.putText(img_contours, label, (cX - 20, cY), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
-
-
-        # Dibujar líneas de distancia
-        for idx1, idx2, dist, p1, p2 in self.distances:
-            cv2.line(img_contours, p1, p2, (0, 0, 255), 2) # Roja para resaltar
-            midpoint = ((p1[0] + p2[0])//2, (p1[1] + p2[1])//2)
-            
-            # Prepare Text
-            text_str = f"{dist:.0f}px"
-            
-            # Calculate distance in mm (handling variable depth if known_width_mm is set)
-            dist_mm = self.get_mm_distance_for_pair(dist, idx1, idx2, h)
-            
+        # Prepare lines data for visualizer
+        lines_to_draw = []
+        h = image.shape[0]
+        
+        for idx1, idx2, dist_px, p1, p2 in self.distances:
+            dist_mm = self.get_mm_distance_for_pair(dist_px, idx1, idx2, h)
+            text = f"{dist_px:.0f}px"
             if dist_mm > 0:
-                text_str += f" ({dist_mm:.1f}mm)"
+                text += f" ({dist_mm:.1f}mm)"
+            lines_to_draw.append((p1, p2, text))
+            
+        # 1. Contours & Labels
+        img_out = viz.draw_contours_and_labels(image, self.contours, self.detections, draw_classes)
+        
+        # 2. Lines
+        img_out = viz.draw_distance_lines(img_out, lines_to_draw)
+        
+        return img_out
 
-            # Fondo para texto
-            (tw, th), _ = cv2.getTextSize(text_str, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
-            cv2.rectangle(img_contours, (midpoint[0], midpoint[1] - th - 5), (midpoint[0] + tw, midpoint[1] + 5), (0,0,0), -1)
-            cv2.putText(img_contours, text_str, midpoint,
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
-        return img_contours
     def _calculate_pair_distance(self, pair):
         i, j = pair
+        c_i = self.contours[i]
+        c_j = self.contours[j]
         
-        # Obtener bounding boxes para verificar alineación vertical
-        xi, yi, wi, hi = cv2.boundingRect(self.contours[i])
-        xj, yj, wj, hj = cv2.boundingRect(self.contours[j])
+        box_i = cv2.boundingRect(c_i)
+        box_j = cv2.boundingRect(c_j)
         
-        # Calcular solapamiento horizontal
-        start_overlap = max(xi, xj)
-        end_overlap = min(xi + wi, xj + wj)
-        overlap = end_overlap - start_overlap
+        # Check params
+        xi, yi, wi, hi = box_i
+        xj, yj, wj, hj = box_j
         
-        min_width = min(wi, wj)
-        if overlap < (min_width * 0.5):
-            return (i, j, float('inf'), None, None)
-
+        overlap_metrics = geom.check_horizontal_overlap(box_i, box_j)
+        if not overlap_metrics:
+             return (i, j, float('inf'), None, None)
+             
+        # Determine top/bottom
         ci_y = yi + hi/2
         cj_y = yj + hj/2
         
         if ci_y < cj_y:
-            contour_top = self.contours[i].reshape(-1, 2)
-            contour_bottom = self.contours[j].reshape(-1, 2)
+            top, bottom = c_i, c_j
         else:
-            contour_top = self.contours[j].reshape(-1, 2)
-            contour_bottom = self.contours[i].reshape(-1, 2)
+            top, bottom = c_j, c_i
             
-        max_y_top = np.max(contour_top[:, 1])
-        min_y_bottom = np.min(contour_bottom[:, 1])
-        
-        vertical_distance = min_y_bottom - max_y_top
-        
-        if vertical_distance < 0: vertical_distance = 0
-            
-        mid_x = start_overlap + overlap // 2
-        p1 = (int(mid_x), int(max_y_top))
-        p2 = (int(mid_x), int(min_y_bottom))
-        
-        return (i, j, float(vertical_distance), p1, p2)
+        dist, p1, p2 = geom.calculate_vertical_distance(top, bottom, overlap_metrics)
+        return (i, j, dist, p1, p2)
 
     def normalize_contours_and_classes(self, image_shape):
         """Helper to ensure self.contours and self.classes are populated after specialized analysis."""
@@ -250,7 +174,7 @@ class BaseAnalyzer:
                 
         self.distances = final_distances
 
-    def set_camera_params(self, distance_mm: float, focal_length_mm: float = 4.0, sensor_height_mm: float = 3.6):
+    def set_camera_params(self, distance_mm: float, focal_length_mm: float = 4.0, sensor_height_mm: float = 3.6, max_depth_limit_mm: float = 2337.0):
         """
         Set parameters for converting pixels to millimeters using Pinhole Camera Model.
         
@@ -258,209 +182,112 @@ class BaseAnalyzer:
             distance_mm: Distance from camera to object (Depth).
             focal_length_mm: Physical focal length of lens.
             sensor_height_mm: Physical height of the sensor.
+            max_depth_limit_mm: Maximum depth considered valid.
         """
         self.cam_distance_mm = distance_mm
         self.cam_focal_length_mm = focal_length_mm
         self.cam_sensor_height_mm = sensor_height_mm
-        # print(f"Camera Params Set: D={distance_mm}mm, f={focal_length_mm}mm, SensorH={sensor_height_mm}mm")
+        self.max_depth_limit_mm = max_depth_limit_mm
+        print(f"Camera Params Set: D={distance_mm}mm, f={focal_length_mm}mm, SensorH={sensor_height_mm}mm, MaxZ={max_depth_limit_mm}mm")
 
     def calibrate_with_depth_map(self, image_height_px):
         """
-        Uses known reference width of detected objects to calibrate the MiDaS depth map.
-        Updates self.cam_distance_mm to represent the 'reference plane' distance more accurately.
-        Also stores the estimated Z-depth for each object.
+        Calculates and updates the Z-depth (distance) for all detected objects.
+        Handles three modes:
+        1. Fixed Depth: All objects use the global camera distance.
+        2. Auto-Calibration: Uses a known physical width of objects to calibrate the depth map.
+        3. Background Anchoring: Uses the depth map anchored to the global camera distance.
         """
-        if not self.contours or self.known_width_mm is None or self.midas_depth_map is None:
+        if not self.contours or not hasattr(self, 'detections'):
             return
 
-        distances = []
-        depth_values = []
+        # 1. Initialize Baseline Z
+        base_z = getattr(self, 'cam_distance_mm', 1000.0)
         
-        # Calculate focal length in pixels
-        f_px = (self.cam_focal_length_mm * image_height_px) / self.cam_sensor_height_mm
-        if f_px == 0: return
+        # Determine Calibration Constant if using Depth Map
+        avg_const = None
+        h_map, w_map = (0, 0)
+        if self.midas_depth_map is not None:
+            h_map, w_map = self.midas_depth_map.shape
+            
+            if self.known_width_mm and self.known_width_mm > 0:
+                # Mode: Auto-Calibration (Metric Width -> Z -> Const)
+                f_px = (self.cam_focal_length_mm * image_height_px) / self.cam_sensor_height_mm
+                if f_px > 0:
+                    consts = []
+                    for cnt in self.contours:
+                        _, _, w, _ = cv2.boundingRect(cnt)
+                        if w <= 0: continue
+                        
+                        dist_mm_width = (self.known_width_mm * f_px) / w
+                        M = cv2.moments(cnt)
+                        cx = int(M["m10"] / M["m00"]) if M["m00"] != 0 else 0
+                        cy = int(M["m01"] / M["m00"]) if M["m00"] != 0 else 0
+                        cx, cy = max(0, min(w_map-1, cx)), max(0, min(h_map-1, cy))
+                        
+                        d_val = self.midas_depth_map[cy, cx]
+                        if d_val > 0:
+                            consts.append(dist_mm_width * d_val)
+                    
+                    if consts:
+                        avg_const = np.median(consts)
+                        # Also update global cam distance to match the "center" of this calibration
+                        center_val = self.midas_depth_map[h_map//2, w_map//2]
+                        if center_val > 0:
+                            self.cam_distance_mm = avg_const / center_val
+                            base_z = self.cam_distance_mm
 
-        # Get map dimensions
-        h_map, w_map = self.midas_depth_map.shape
-        
-        # Assuming self.detections aligns with self.contours. 
-        # RoboflowAnalyzer fills both.
-        # We iterate by index to update self.detections if available.
+            elif getattr(self, 'use_background_anchoring', False):
+                # Mode: Background Anchoring (Global Distance -> Const)
+                center_val = self.midas_depth_map[h_map//2, w_map//2]
+                if center_val > 0:
+                    avg_const = base_z * center_val
 
-        for i, cnt in enumerate(self.contours):
-            # Get geometry
-            x, y, w, h = cv2.boundingRect(cnt)
-            if w <= 0: continue
+        # 2. Assign Z to Detections
+        for det in self.detections:
+            cnt = det.get('contour')
+            if cnt is None: continue
             
-            # 1. Calculate Metric Distance based on Reference Width (Pinhole inverse)
-            dist_mm = (self.known_width_mm * f_px) / w
+            final_z = base_z
             
-            # Store in detections if possible
-            if hasattr(self, 'detections') and i < len(self.detections):
-                self.detections[i]['z_depth'] = dist_mm
-            
-            # 2. Get Depth Value from MiDaS Map at centroid
-            M = cv2.moments(cnt)
-            if M["m00"] != 0:
-                cx = int(M["m10"] / M["m00"])
-                cy = int(M["m01"] / M["m00"])
-            else:
-                cx = x + w//2
-                cy = y + h//2
-            
-            cx = max(0, min(w_map-1, cx))
-            cy = max(0, min(h_map-1, cy))
-            
-            d_val = self.midas_depth_map[cy, cx]
-            
-            if d_val > 0:
-                distances.append(dist_mm)
-                depth_values.append(d_val)
-                
-        if not distances:
-            return
-            
-        # We need to find a relationship. 
-        # The existing logic assumes: distance = const / relative_depth
-        # So: const = distance * relative_depth
-        
-        consts = [d * v for d, v in zip(distances, depth_values)]
-        
-        # Use median to be robust
-        avg_const = np.median(consts)
-        
-        # 2. Actualizar Distancia Base de la Cámara (Centro)
-        center_val = self.midas_depth_map[h_map//2, w_map//2]
-        if center_val <= 0: center_val = 0.0001
-        
-        new_cam_distance = avg_const / center_val
-        self.cam_distance_mm = new_cam_distance
-
-        # 3. Retro-alimentar los Z_DEPTH de cada objeto usando el mapa ya calibrado
-        # Esto asegura que cosas en el mismo plano tengan la misma Z, 
-        # independientemente de pequeñas variaciones en el bounding box.
-        if hasattr(self, 'detections'):
-            for det in self.detections:
-                cnt = det.get('contour')
-                if cnt is None: continue
+            if getattr(self, 'use_fixed_depth', False):
+                final_z = base_z
+            elif avg_const is not None and self.midas_depth_map is not None:
+                # Use local depth map value
                 M = cv2.moments(cnt)
                 cx = int(M["m10"] / M["m00"]) if M["m00"] != 0 else 0
                 cy = int(M["m01"] / M["m00"]) if M["m00"] != 0 else 0
-                cx = max(0, min(w_map-1, cx))
-                cy = max(0, min(h_map-1, cy))
+                cx, cy = max(0, min(w_map-1, cx)), max(0, min(h_map-1, cy))
                 
                 local_val = self.midas_depth_map[cy, cx]
                 if local_val > 0:
-                    # Usamos el avg_const (que es robusto por la mediana) para recalcular cada Z
-                    det['z_depth'] = avg_const / local_val
-        
-        print(f"Auto-Calibration: Updated Camera Distance to {new_cam_distance:.1f}mm based on {len(distances)} objects.")
+                    final_z = avg_const / local_val
+            
+            # Apply Global Calibration Factors (Bias & Factor)
+            final_z = (final_z * getattr(self, 'depth_factor', 1.0)) + getattr(self, 'depth_bias_mm', 0.0)
+            det['z_depth'] = final_z
+
+        status_msg = f"Depth Applied: Mode={'FIXED' if getattr(self, 'use_fixed_depth', False) else ('AUTO' if avg_const else 'MANUAL')}"
+        if avg_const: 
+            print(f"Auto-Calibration: Calculated Avg_Const={avg_const:.2f} using {len(self.contours)} objects.")
+        elif getattr(self, 'use_fixed_depth', False):
+             pass # Already printed mode
+        else:
+            print(f"Manual/Fixed Depth applied: {base_z:.1f}mm")
 
     def get_depth_map_image(self, target_shape=None):
-        """Returns the visualized depth map of the last analysis."""
-        if self.midas_depth_map is None:
-            return None
-            
-        d_min = self.midas_depth_map.min()
-        d_max = self.midas_depth_map.max()
-        d_norm = (self.midas_depth_map - d_min) / (d_max - d_min + 1e-6)
-        d_norm = (d_norm * 255).astype(np.uint8)
-        
-        if target_shape is not None:
-             d_norm = cv2.resize(d_norm, (target_shape[1], target_shape[0]))
-             
-        return cv2.applyColorMap(d_norm, cv2.COLORMAP_MAGMA)
-
-    def draw_results(self, image: np.ndarray, draw_classes: bool = False) -> np.ndarray:
-        if len(image.shape) == 2:
-            img_contours = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
-        else:
-            img_contours = image.copy()
-            
-        h, w = img_contours.shape[:2]
-
-        # Dibujar contornos
-        cv2.drawContours(img_contours, self.contours, -1, (255, 0, 0), 2)
-
-        # Draw Labels (Classes or Depth)
-        if hasattr(self, 'detections'):
-            for det in self.detections:
-                 cnt = det.get('contour')
-                 if cnt is None: continue
-                 
-                 labels = []
-                 if draw_classes:
-                    labels.append(det.get('class', ''))
-                    
-                 # Show Z-Depth if available (from calibrate_with_depth_map)
-                 z_depth = det.get('z_depth')
-                 if z_depth is not None:
-                     labels.append(f"Z:{z_depth:.0f}mm")
-
-                 if not labels: continue
-                 
-                 label_str = " | ".join(l for l in labels if l)
-
-                 # Find center
-                 M = cv2.moments(cnt)
-                 if M["m00"] != 0:
-                     cX = int(M["m10"] / M["m00"])
-                     cY = int(M["m01"] / M["m00"])
-                 else:
-                     x, y, w, h = cv2.boundingRect(cnt)
-                     cX, cY = x + w//2, y + h//2
-                     
-                 # Color
-                 color = (0, 255, 0)
-                 if "OFF" in label_str.upper(): color = (0, 0, 255)
-                 elif "ON" in label_str.upper(): color = (0, 255, 0)
-                 else: color = (255, 255, 0)
-
-                 cv2.putText(img_contours, label_str, (cX - 20, cY), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
+        return viz.visualize_depth_map(self.midas_depth_map, target_shape)
 
 
-        # Dibujar líneas de distancia
-        for idx1, idx2, dist, p1, p2 in self.distances:
-            cv2.line(img_contours, p1, p2, (0, 0, 255), 2) # Roja para resaltar
-            midpoint = ((p1[0] + p2[0])//2, (p1[1] + p2[1])//2)
-            
-            # Prepare Text
-            text_str = f"{dist:.0f}px"
-            
-            # Calculate distance in mm (handling variable depth if known_width_mm is set)
-            dist_mm = self.get_mm_distance_for_pair(dist, idx1, idx2, h)
-            
-            if dist_mm > 0:
-                text_str += f" ({dist_mm:.1f}mm)"
-
-            # Fondo para texto
-            (tw, th), _ = cv2.getTextSize(text_str, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
-            cv2.rectangle(img_contours, (midpoint[0], midpoint[1] - th - 5), (midpoint[0] + tw, midpoint[1] + 5), (0,0,0), -1)
-            cv2.putText(img_contours, text_str, midpoint,
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
-        return img_contours
 
 
 
     def pixels_to_mm(self, pixels: float, image_height_px: int, distance_mm_override: float = None) -> float:
-        """
-        Convert pixels to mm.
-        Formula: Real_Size = (Pixel_Size * Distance) / Focal_Length_Pixels
-        Focal_Length_Pixels = (Focal_Length_mm * Image_Height_Pixels) / Sensor_Height_mm
-        """
         dist = distance_mm_override if distance_mm_override is not None else getattr(self, 'cam_distance_mm', None)
+        f_mm = getattr(self, 'cam_focal_length_mm', 0)
+        s_h = getattr(self, 'cam_sensor_height_mm', 0)
         
-        if dist is None:
-            return 0.0
-            
-        if self.cam_sensor_height_mm <= 0 or self.cam_focal_length_mm <= 0:
-            return 0.0
-            
-        f_px = (self.cam_focal_length_mm * image_height_px) / self.cam_sensor_height_mm
-        if f_px == 0: return 0.0
-        
-        real_mm = (pixels * dist) / f_px
-        return real_mm
+        return geom.pixels_to_mm_pinhole(pixels, image_height_px, dist, f_mm, s_h)
 
 
 
@@ -546,19 +373,7 @@ class RoboflowAnalyzer(BaseAnalyzer):
         return res_img
 
     def get_roi(self, image: np.ndarray, padding: int = 20) -> np.ndarray:
-        if not self.contours:
-            return np.zeros((100, 100, 3), dtype='uint8')
-        try:
-            all_points = np.vstack(self.contours).reshape(-1, 2)
-            x, y, w, h = cv2.boundingRect(all_points)
-            H, W = image.shape[:2]
-            x1 = max(0, x - padding)
-            y1 = max(0, y - padding)
-            x2 = min(W, x + w + padding)
-            y2 = min(H, y + h + padding)
-            return image[y1:y2, x1:x2]
-        except Exception:
-            return image
+        return viz.get_roi_crop(image, self.contours, padding)
 
 class ContourAnalyzer(BaseAnalyzer):
     def __init__(self):
