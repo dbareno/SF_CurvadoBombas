@@ -104,6 +104,122 @@
             margin-top: 10px;
             font-size: 1.1em;
             color: #48dbfb;
+            font-weight: bold;
+        }
+
+        .status-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+            gap: 10px;
+            margin-top: 15px;
+            width: 100%;
+        }
+
+        .status-card {
+            background: #222;
+            padding: 10px;
+            border-radius: 8px;
+            border: 1px solid #444;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .status-label {
+            font-size: 0.8em;
+            color: #888;
+            margin-bottom: 5px;
+            text-transform: uppercase;
+        }
+
+        .status-badge {
+            font-size: 0.9em;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-weight: bold;
+        }
+
+        .status-on {
+            background: rgba(46, 213, 115, 0.2);
+            color: #2ed573;
+            border: 1px solid #2ed573;
+        }
+
+        .status-off {
+            background: rgba(255, 71, 87, 0.2);
+            color: #ff4757;
+            border: 1px solid #ff4757;
+        }
+
+        .dist-info {
+            font-size: 0.9em;
+            color: #ffa502;
+            margin-top: 5px;
+        }
+
+        .data-table-container {
+            margin-top: 20px;
+            width: 100%;
+            overflow-x: auto;
+            background: #222;
+            border-radius: 10px;
+            border: 1px solid #444;
+        }
+
+        .data-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.85em;
+        }
+
+        .data-table th {
+            background: #333;
+            color: #888;
+            text-align: left;
+            padding: 10px;
+            text-transform: uppercase;
+            font-size: 0.75em;
+        }
+
+        .data-table td {
+            padding: 10px;
+            border-top: 1px solid #333;
+            color: #ccc;
+        }
+
+        .data-table tr:nth-child(even) {
+            background: #2a2a2a;
+        }
+
+        .dist-highlight {
+            color: #00d2d3;
+            font-weight: bold;
+        }
+
+        .oven-map-container {
+            margin-top: 20px;
+            background: #1a1a1a;
+            border-radius: 10px;
+            border: 1px solid #444;
+            padding: 10px;
+            width: 100%;
+            box-sizing: border-box;
+        }
+
+        #ovenMapCanvas {
+            width: 100%;
+            height: auto;
+            background: #000;
+            border-radius: 5px;
+            display: block;
+        }
+
+        .map-title {
+            color: #888;
+            font-size: 0.8em;
+            text-transform: uppercase;
+            margin-bottom: 10px;
+            display: block;
         }
     </style>
 </head>
@@ -136,10 +252,10 @@
     <div id="distanceControl" style="width: 100%; max-width: 300px; margin-bottom: 20px;">
         <label for="distRange" style="display: flex; justify-content: space-between; color: #ccc; margin-bottom: 5px;">
             <span>Distancia al objeto:</span>
-            <span id="distValue" style="color: #00d2d3; font-weight: bold;">30 cm</span>
+            <span id="distValue" style="color: #00d2d3; font-weight: bold;">1000 mm</span>
         </label>
-        <input type="range" id="distRange" min="10" max="200" value="30" style="width: 100%;"
-            oninput="document.getElementById('distValue').innerText = this.value + ' cm'">
+        <input type="range" id="distRange" min="100" max="7000" step="10" value="1000" style="width: 100%;"
+            oninput="document.getElementById('distValue').innerText = this.value + ' mm'">
     </div>
 
     <!-- Camera Params Config -->
@@ -155,8 +271,37 @@
                 <span>Sensor Height (mm):</span>
                 <input type="number" id="sensorH" value="3.6" step="0.1" style="width: 60px;">
             </label>
-            <small>Ajuste estos valores según las especificaciones de su celular para mejorar la precisión del cálculo
-                por distancia.</small>
+            <label style="display: flex; justify-content: space-between;">
+                <span>Factor Calibración:</span>
+                <input type="number" id="depthFactor" value="1.0" step="0.01" style="width: 60px;">
+            </label>
+            <label style="display: flex; justify-content: space-between;">
+                <span>Bias Profundidad (mm):</span>
+                <input type="number" id="depthBias" value="0.0" step="1" style="width: 60px;">
+            </label>
+            <label style="display: flex; justify-content: space-between; align-items: center; color: #00d2d3;">
+                <span>Auto-Anclaje Fondo:</span>
+                <input type="checkbox" id="useBgAnchor" checked style="width: 20px; height: 20px; cursor: pointer;">
+            </label>
+            <label style="display: flex; justify-content: space-between; align-items: center; color: #ff9f43;">
+                <span>Profundidad Fija (Ignorar IA):</span>
+                <input type="checkbox" id="useFixedDepth" style="width: 20px; height: 20px; cursor: pointer;">
+            </label>
+            <label style="display: flex; justify-content: space-between; align-items: center;">
+                <span>Simular Cámara:</span>
+                <select id="cameraSelect"
+                    style="width: 120px; padding: 5px; background: #333; color: #fff; border: 1px solid #555; border-radius: 5px;">
+                    <option value="CAM_IZQ">Cámara Izq (Entrada)</option>
+                    <option value="CAM_DER">Cámara Der (Salida)</option>
+                    <option value="CAM_PILOTO">Piloto (General)</option>
+                </select>
+            </label>
+            <button onclick="saveCalibration()"
+                style="width: 100%; padding: 10px; background: #ffa502; color: #000; border: none; border-radius: 5px; font-weight: bold; cursor: pointer; margin-top: 10px;">
+                💾 GUARDAR CALIBRACIÓN
+            </button>
+            <small style="color: #666; margin-top: 5px; display: block;">Use <b>Factor Calibración</b> para corregir la
+                escala total y <b>Bias</b> para ajustar errores cuando está muy cerca del vidrio.</small>
         </div>
     </details>
 
@@ -168,8 +313,39 @@
         <h3>Resultado:</h3>
         <img id="resultImg" alt="Processed Image">
         <div id="infoText" class="info">Esperando...</div>
+
+        <div id="resistorStatusGrid" class="status-grid" style="display: none;">
+            <!-- Dinámicamente generado -->
+        </div>
+
+        <div id="distanceTableContainer" class="data-table-container" style="display: none;">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Par Tiza</th>
+                        <th>Distancia (mm)</th>
+                        <th>Estado</th>
+                    </tr>
+                </thead>
+                <tbody id="distanceTableBody">
+                    <!-- Dinámicamente generado -->
+                </tbody>
+            </table>
+        </div>
+
+        <div id="ovenMapContainer" class="oven-map-container" style="display: none;">
+            <span class="map-title">Mapa de Ubicación Global (2D)</span>
+            <canvas id="ovenMapCanvas" width="400" height="500"></canvas>
+        </div>
+
         <div id="debugLog"
             style="font-size: 10px; color: #888; margin-top: 10px; text-align: left; max-height: 100px; overflow-y: auto;">
+        </div>
+        <div id="offSwitchesContainer"
+            style="margin-top: 15px; padding: 10px; background: #222; border-radius: 8px; border: 1px solid #ff9f43; display: none;">
+            <h4 style="color: #ff9f43; margin: 0 0 10px 0;">Resistencias a APAGAR:</h4>
+            <ul id="offSwitchesList" style="text-align: left; margin: 0; padding-left: 20px; color: #ff9f43;">
+            </ul>
         </div>
     </div>
 
@@ -233,8 +409,13 @@
 
         function switchImage() {
             const showDepth = document.getElementById('viewDepthCheck').checked;
-            if (showDepth && lastDepthImg) {
-                resultImg.src = lastDepthImg;
+            if (showDepth) {
+                if (lastDepthImg) {
+                    resultImg.src = lastDepthImg;
+                } else {
+                    infoText.innerText = "Mapa de profundidad no disponible (Hubo un error al cargar MiDaS).";
+                    if (lastResultImg) resultImg.src = lastResultImg;
+                }
             } else if (lastResultImg) {
                 resultImg.src = lastResultImg;
             }
@@ -268,10 +449,15 @@
                 body: JSON.stringify({
                     image: dataURL,
                     mode: mode,
-                    distance_cm: dist_cm,
+                    distance_mm: document.getElementById('distRange').value,
                     focal_len: f_len,
                     sensor_h: s_h,
-                    view_depth: false // Always get normal analysis first
+                    depth_calibration_factor: document.getElementById('depthFactor').value,
+                    depth_bias_mm: document.getElementById('depthBias').value,
+                    camera_id: document.getElementById('cameraSelect').value,
+                    view_depth: document.getElementById('viewDepthCheck').checked,
+                    use_bg_anchor: document.getElementById('useBgAnchor').checked,
+                    use_fixed_depth: document.getElementById('useFixedDepth').checked
                 })
             })
                 .then(response => response.json())
@@ -283,7 +469,96 @@
                         resultImg.style.display = 'block';
                         switchImage(); // Apply current toggle state
 
-                        infoText.innerText = data.message;
+                        infoText.innerText = data.message.split('\n')[0];
+
+                        // Parse status for the pretty cards (Dynamic)
+                        if (data.message.includes('|')) {
+                            const grid = document.getElementById('resistorStatusGrid');
+                            grid.innerHTML = ''; // Clear previous
+                            grid.style.display = 'grid';
+
+                            const statusParts = data.message.split('\n')[1].split(' | ');
+                            statusParts.forEach(part => {
+                                const [name, state] = part.split(': ');
+
+                                const card = document.createElement('div');
+                                card.className = 'status-card';
+
+                                const label = document.createElement('span');
+                                label.className = 'status-label';
+                                label.innerText = name;
+
+                                const badge = document.createElement('span');
+                                badge.className = 'status-badge ' + (state.trim() === 'Encendido' ? 'status-on' : 'status-off');
+                                badge.innerText = state.toUpperCase();
+
+                                card.appendChild(label);
+                                card.appendChild(badge);
+                                grid.appendChild(card);
+                            });
+                        } else {
+                            document.getElementById('resistorStatusGrid').style.display = 'none';
+                        }
+
+                        // Mostrar resistencias a apagar si hay
+                        const offContainer = document.getElementById('offSwitchesContainer');
+                        const offList = document.getElementById('offSwitchesList');
+                        offList.innerHTML = '';
+
+                        // Populate distance table
+                        const distTableContainer = document.getElementById('distanceTableContainer');
+                        const distTableBody = document.getElementById('distanceTableBody');
+                        distTableBody.innerHTML = '';
+
+                        if (data.reflections && data.reflections.length > 0) {
+                            distTableContainer.style.display = 'block';
+                            data.reflections.forEach((ref, index) => {
+                                const row = document.createElement('tr');
+
+                                // Chalk Pair info
+                                const cellPair = document.createElement('td');
+                                cellPair.innerText = `Par ${index + 1} (T${ref.pair[0] + 1}-T${ref.pair[1] + 1})`;
+
+                                // Distance info
+                                const cellDist = document.createElement('td');
+                                cellDist.className = 'dist-highlight';
+                                cellDist.innerText = `${ref.dist_mm.toFixed(1)} mm`;
+
+                                // Safety/Threshold status
+                                const cellStatus = document.createElement('td');
+                                const isCritical = ref.dist_mm <= 5.0; // Arrival threshold
+                                cellStatus.innerHTML = isCritical ?
+                                    '<span style="color: #ff4757;">● CRÍTICO</span>' :
+                                    '<span style="color: #2ed573;">● OK</span>';
+
+                                row.appendChild(cellPair);
+                                row.appendChild(cellDist);
+                                row.appendChild(cellStatus);
+                                distTableBody.appendChild(row);
+                            });
+                        } else {
+                            distTableContainer.style.display = 'none';
+                        }
+
+                        if (data.off_switches && data.off_switches.length > 0) {
+                            offContainer.style.display = 'block';
+                            data.off_switches.forEach(sw => {
+                                const li = document.createElement('li');
+                                li.innerText = sw;
+                                offList.appendChild(li);
+                            });
+                        } else {
+                            offContainer.style.display = 'none';
+                        }
+
+                        // Draw Oven Map
+                        if (data.global_chalks && data.global_chalks.length > 0) {
+                            document.getElementById('ovenMapContainer').style.display = 'block';
+                            drawOvenMap(data.global_chalks, data.oven_config, data.off_switches, data.camera_config, data.active_camera, data.full_config);
+                        } else {
+                            document.getElementById('ovenMapContainer').style.display = 'none';
+                        }
+
                         log("Análisis completado.");
                     } else {
                         infoText.innerText = "Error servidor: " + data.error;
@@ -296,6 +571,149 @@
                 });
         }
 
+        function drawOvenMap(chalks, resistors, offSwitches, cameras, activeCamId, fullConfig) {
+            const canvas = document.getElementById('ovenMapCanvas');
+            const ctx = canvas.getContext('2d');
+            const W = canvas.width;
+            const H = canvas.height;
+
+            // 1. Determine Scale (Normalización)
+            // Usamos max_depth_limit_mm para Z y el valor máximo de x_window para X
+            const maxZ = (fullConfig && fullConfig.control_params) ? fullConfig.control_params.max_depth_limit_mm : 2000;
+            let maxX = 1;
+            if (cameras) {
+                cameras.forEach(c => { if (c.x_window[1] > maxX) maxX = c.x_window[1]; });
+            }
+
+            const normX = (v) => (v / maxX) * W;
+            const normZ = (v) => (v / maxZ) * H;
+
+            // 2. Clear Context
+            ctx.fillStyle = '#0a0a0a';
+            ctx.fillRect(0, 0, W, H);
+
+            // Grid
+            ctx.strokeStyle = '#111';
+            ctx.lineWidth = 1;
+            for (let i = 0; i <= 10; i++) {
+                ctx.beginPath(); ctx.moveTo(i * W / 10, 0); ctx.lineTo(i * W / 10, H); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(0, i * H / 10); ctx.lineTo(W, i * H / 10); ctx.stroke();
+            }
+
+            // 3. Layer 1: TECHO Resistors (Fondo Semitrasparente)
+            resistors.forEach(r => {
+                if (!r.id.includes('TECHO')) return;
+                const x1 = normX(r.x_range[0]);
+                const x2 = normX(r.x_range[1]);
+                const z1 = normZ(r.z_range[0]);
+                const z2 = normZ(r.z_range[1]);
+                const isOff = offSwitches.includes(r.name);
+
+                ctx.fillStyle = isOff ? 'rgba(255, 71, 87, 0.15)' : 'rgba(46, 213, 115, 0.05)';
+                ctx.fillRect(x1 + 2, z1 + 2, (x2 - x1) - 4, (z2 - z1) - 4);
+
+                ctx.strokeStyle = isOff ? '#ff4757' : '#2ed573';
+                ctx.setLineDash([2, 4]);
+                ctx.strokeRect(x1 + 2, z1 + 2, (x2 - x1) - 4, (z2 - z1) - 4);
+                ctx.setLineDash([]);
+
+                ctx.fillStyle = isOff ? '#ff4757' : '#2ed573';
+                ctx.font = '7px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText(r.id, x1 + (x2 - x1) / 2, z1 + (z2 - z1) / 2);
+            });
+
+            // 4. Layer 2: Cameras (Viewports)
+            if (cameras) {
+                cameras.forEach(cam => {
+                    const x1 = normX(cam.x_window[0]);
+                    const x2 = normX(cam.x_window[1]);
+                    const isActive = cam.id === activeCamId;
+
+                    if (isActive) {
+                        ctx.fillStyle = 'rgba(0, 210, 211, 0.1)';
+                        ctx.fillRect(x1, 0, x2 - x1, H);
+                        ctx.strokeStyle = '#00d2d3';
+                        ctx.lineWidth = 1;
+                        ctx.strokeRect(x1, 0, x2 - x1, H);
+                    }
+
+                    const camX = x1 + (x2 - x1) / 2;
+                    ctx.fillStyle = isActive ? '#00d2d3' : '#333';
+                    ctx.beginPath(); ctx.arc(camX, 8, 4, 0, Math.PI * 2); ctx.fill();
+
+                    ctx.fillStyle = isActive ? '#00d2d3' : '#666';
+                    ctx.font = isActive ? 'bold 8px sans-serif' : '8px sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.fillText(cam.id, camX, 20);
+                });
+            }
+
+            // 5. Layer 3: FRENTE/FONDO Resistors (Bloques Sólidos)
+            resistors.forEach(r => {
+                if (r.id.includes('TECHO')) return;
+                const x1 = normX(r.x_range[0]) + 5;
+                const x2 = normX(r.x_range[1]) - 5;
+                const z1 = normZ(r.z_range[0]) + 5;
+                const z2 = normZ(r.z_range[1]) - 5;
+                const isOff = offSwitches.includes(r.name);
+
+                ctx.fillStyle = isOff ? 'rgba(255, 71, 87, 0.4)' : 'rgba(46, 213, 115, 0.15)';
+                ctx.strokeStyle = isOff ? '#ff4757' : '#2ed573';
+                ctx.lineWidth = 2;
+                ctx.fillRect(x1, z1, x2 - x1, z2 - z1);
+                ctx.strokeRect(x1, z1, x2 - x1, z2 - z1);
+
+                ctx.fillStyle = '#fff';
+                ctx.font = 'bold 8px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText(r.id.split('_')[1], x1 + (x2 - x1) / 2, z1 + (z2 - z1) / 2 + 3);
+            });
+
+            // 6. Layer 4: Chalks (Detecciones)
+            chalks.forEach(c => {
+                const cx = normX(c.gx);
+                const cz = normZ(c.gz);
+
+                ctx.beginPath();
+                ctx.arc(cx, cz, 12, 0, Math.PI * 2);
+                ctx.fillStyle = 'rgba(0, 210, 211, 0.3)';
+                ctx.fill();
+
+                ctx.beginPath();
+                ctx.arc(cx, cz, 5, 0, Math.PI * 2);
+                ctx.fillStyle = '#fff';
+                ctx.fill();
+                ctx.strokeStyle = '#00d2d3';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                ctx.fillStyle = '#fff';
+                ctx.font = 'bold 10px sans-serif';
+                ctx.textAlign = 'left';
+                ctx.fillText(`T${c.id}`, cx + 8, cz + 4);
+            });
+
+            // Labels
+            ctx.fillStyle = '#888';
+            ctx.font = 'bold 9px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText("--- FRENTE (CÁMARAS) ---", W / 2, 45);
+            ctx.fillText("--- FONDO ---", W / 2, H - 25);
+
+            ctx.save();
+            ctx.translate(W - 12, H / 2);
+            ctx.rotate(Math.PI / 2);
+            ctx.fillText("SALIDA (DERECHA)", 0, 0);
+            ctx.restore();
+
+            ctx.save();
+            ctx.translate(22, H / 2);
+            ctx.rotate(-Math.PI / 2);
+            ctx.fillText("ENTRADA (IZQUIERDA)", 0, 0);
+            ctx.restore();
+        }
+
         function toggleDistanceControl() {
             const mode = document.querySelector('input[name="mode"]:checked').value;
             const ctrl = document.getElementById('distanceControl');
@@ -306,8 +724,64 @@
             }
         }
 
+        // Fetch current config from server on load
+        function loadCurrentConfig() {
+            fetch('/get_config')
+                .then(r => r.json())
+                .then(data => {
+                    if (data.control_params) {
+                        const p = data.control_params;
+                        if (p.focal_length_mm) document.getElementById('focalLen').value = p.focal_length_mm;
+                        if (p.sensor_height_mm) document.getElementById('sensorH').value = p.sensor_height_mm;
+                        if (p.depth_calibration_factor) document.getElementById('depthFactor').value = p.depth_calibration_factor;
+                        if (p.depth_bias_mm) document.getElementById('depthBias').value = p.depth_bias_mm;
+                        if (p.default_cam_distance_mm) {
+                            const mm = p.default_cam_distance_mm;
+                            document.getElementById('distRange').value = mm;
+                            document.getElementById('distValue').innerText = mm + ' mm';
+                        }
+                        log("Configuración inicial cargada del servidor.");
+                    }
+                })
+                .catch(e => console.error("Error loading config:", e));
+        }
+
+        function saveCalibration() {
+            const focalLen = parseFloat(document.getElementById('focalLen').value);
+            const sensorH = parseFloat(document.getElementById('sensorH').value);
+            const depthFactor = parseFloat(document.getElementById('depthFactor').value);
+            const depthBias = parseFloat(document.getElementById('depthBias').value);
+            const dist_mm = parseFloat(document.getElementById('distRange').value);
+
+            if (!confirm("¿Deseas guardar estos valores como configuración por defecto en el servidor?")) return;
+
+            fetch('/save_config', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    control_params: {
+                        focal_length_mm: focalLen,
+                        sensor_height_mm: sensorH,
+                        depth_calibration_factor: depthFactor,
+                        depth_bias_mm: depthBias,
+                        default_cam_distance_mm: dist_mm
+                    }
+                })
+            })
+                .then(r => r.json())
+                .then(data => {
+                    if (data.success) {
+                        alert("✅ Calibración guardada permanentemente en oven_config.json");
+                    } else {
+                        alert("❌ Error: " + data.error);
+                    }
+                })
+                .catch(e => alert("❌ Error de conexión: " + e));
+        }
+
         // Init visibility
         toggleDistanceControl();
+        loadCurrentConfig();
 
         // Start on load
         window.addEventListener('load', initCamera);
