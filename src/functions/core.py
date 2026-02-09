@@ -3,7 +3,7 @@ import os
 import time
 import numpy as np
 import matplotlib.pyplot as plt
-from .analyzer import ContourAnalyzer
+
 
 def visualize_frame(axes, image_rgb, mask, roi):
     """Función auxiliar para actualizar los gráficos"""
@@ -26,10 +26,7 @@ def run_video_mode(analyzer, source):
         print(f"Error: No se pudo abrir la fuente de video: {source}")
         return
 
-    plt.ion()
-    fig, axes = plt.subplots(1, 3, figsize=(15, 5))
-    
-    print("Iniciando video... Presiona Ctrl+C en la consola para detener.")
+    print("Iniciando video... Presiona 'q' para detener.")
     
     try:
         while True:
@@ -49,37 +46,29 @@ def run_video_mode(analyzer, source):
                 print(f"Error en analisis: {e}")
                 continue
             
-            roi_vis = np.zeros((100,100,3), dtype='uint8')
-            
-            if len(analyzer.contours) >= 2:
-                # Opcional: Dibujar sobre la máscara procesada para visualización de depuración
-                # Nota: RTDETR puede devolver máscaras vacías
-                if processed_mask is not None and np.max(processed_mask) > 0:
-                    img_drawn = analyzer.draw_results(processed_mask)
-                else:
-                    img_drawn = res_img # Fallback a la imagen resultado si no hay máscara útil
-                
-                roi_vis = analyzer.get_roi(img_drawn)
-                
-                # Imprimir distancia en consola
-                if analyzer.distances:
-                    print(f"Distancia: {analyzer.distances[0][2]:.2f} px")
+            # Use result image directly
+            final_display = res_img
 
-            # Visualización
-            frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            roi_rgb = cv2.cvtColor(roi_vis, cv2.COLOR_BGR2RGB) if len(roi_vis.shape) == 3 else roi_vis
+            # Si hay mascara procesada, podemos visualizarla tambien concatenandola? 
+            # O simplemente mostrar la imagen resultado que ya tiene dibujado todo.
+            # Por simplicidad, mostramos el resultado final.
             
-            # Si visualize_frame espera 3 imagenes, pasamos frame, mask (o res), roi
-            visualize_frame(axes, frame_rgb, combined_mask, roi_rgb)
+            # Imprimir distancia en consola si se detecta
+            if analyzer.contours and len(analyzer.contours) >= 2 and analyzer.distances:
+                # Solo imprimir esporadicamente o en el frame
+                pass 
+
+            cv2.imshow("Smart Factory - Video Analysis", final_display)
             
-            plt.draw()
-            plt.pause(0.001)
+            # Break loop on 'q'
+            if cv2.waitKey(1) & 0xFF == ord('q'):
+                break
 
     except KeyboardInterrupt:
         print("Detenido por usuario.")
     finally:
         cap.release()
-        plt.close()
+        cv2.destroyAllWindows()
 
 def run_images_mode(analyzer, folder_path):
     """Ejecuta el análisis sobre una carpeta de imágenes"""
