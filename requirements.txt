@@ -1,5 +1,4 @@
-
-opencv-python
+opencv-contrib-python
 numpy
 matplotlib
 python-dotenv
@@ -10,3 +9,5 @@ pyopenssl
 cryptography
 inference-sdk
 timm
+torch
+torchvision
