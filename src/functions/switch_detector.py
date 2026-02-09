@@ -219,27 +219,7 @@ class SwitchStateAnalyzer:
             
         return False
 
-    def analyze_switch_orientation_by_shape(self, contour) -> Tuple[float, str]:
-        """
-        Determina la orientación (ON/OFF) basado en la inclinación del contorno.
-        """
-        if len(contour) < 5:
-            return 0.0, "Unknown"
 
-        # Ajustar elipse
-        (cx, cy), (MA, ma), angle = cv2.fitEllipse(contour)
-        
-        # OpenCV fitEllipse angle: [0, 180)
-        # Angulo del eje mayor respecto a la vertical (aprox, depende v)
-        # Empíricamente en muchas versiones:
-        # < 90 es inclinado hacia la derecha (/) -> ON
-        # > 90 es inclinado hacia la izquierda (\) -> OFF
-        
-        state = "Unknown"
-        
-        # Ajustamos rangos con "zona muerta" para verticales/horizontales claras si fuera necesario
-        # Pero según usuario: Left Tilted = OFF, Right Tilted = ON.
-        
     def get_switch_orientation(self, contour) -> Tuple[float, str]:
         """
         Determina la orientación básica: Vertical, Left Tilted, Right Tilted.
