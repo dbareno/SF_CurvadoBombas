@@ -1,22 +1,36 @@
+"""
+Módulo de Análisis Principal:
+Este archivo contiene la lógica central de detección y medición. Define clases para diferentes métodos de análisis:
+1. BaseAnalyzer: Clase padre con funciones comunes de metrología (conversión píxeles a mm, calibración de profundidad).
+2. RoboflowAnalyzer: Utiliza modelos de IA alojados en Roboflow para detectar objetos (tizas, resistencias).
+3. RTDETRAnalyzer: Opción para usar modelos locales RT-DETR (más rápidos, requieren GPU).
+4. ContourAnalyzer: Método tradicional basado en umbrales de color y formas (backup si falla la IA).
+
+Funcionamiento Básico:
+- Recibe una imagen.
+- Detecta objetos (cajas delimitadoras o contornos).
+- Calcula distancias entre pares de objetos (usando geometría y calibración).
+- Dibuja los resultados visuales sobre la imagen.
+"""
 import cv2
 import numpy as np
 from typing import Tuple, List, Dict
 import src.functions.geometry as geom
 import src.functions.visualizer as viz
 
-# Try importing ultralytics for Option B
+#importar ultralytics para la Opción B
 try:
     from ultralytics import RTDETR
 except ImportError:
     RTDETR = None
 
-# Try importing inference_sdk for Roboflow
+#importar inference_sdk para Roboflow
 try:
     from inference_sdk import InferenceHTTPClient
 except ImportError:
     InferenceHTTPClient = None
 
-# Try importing Midas
+#importar Midas
 try:
     from src.functions.depth_estimator import MidasDepthEstimator
 except ImportError:
@@ -26,15 +40,15 @@ class BaseAnalyzer:
     def __init__(self):
         self.contours = []
         self.distances = []
-        self.detections = [] # Initialize detections list for all analyzers
+        self.detections = [] #Inicializar lista de detecciones para todos los analizadores
         self.use_fixed_depth = False
         self.use_background_anchoring = False
         self.depth_bias_mm = 0.0
         self.depth_factor = 1.0
-        self.known_width_mm = None # Known physical width of the object for auto-calibration
+        self.known_width_mm = None #Ancho físico conocido del objeto para autocalibración
         self.midas = None
         self.midas_depth_map = None 
-
+        self.metrology_offset_px = 0.0 #Compensación de margen IA (offset de calibración)
     def initialize_midas(self, model_type="MiDaS_small"):
         if MidasDepthEstimator:
             try:
@@ -48,19 +62,20 @@ class BaseAnalyzer:
 
     def set_reference_width(self, width_mm: float):
         """
-        Set the known physical width of the object (Tiza) in mm.
-        This allows calculating distance even if objects are at different depths,
-        assuming all objects have the same physical width.
+        Establecer el ancho físico conocido del objeto (Tiza) en mm.
+        Esto permite calcular la distancia incluso si los objetos están a diferentes profundidades,
+        asumiendo que todos los objetos tienen el mismo ancho físico.
         """
         self.known_width_mm = width_mm
         print(f"Reference Width Set: {width_mm}mm")
 
-    def get_mm_distance_for_pair(self, dist_px: float, idx1: int, idx2: int, image_height: int) -> float:
+    def get_mm_distance_for_pair(self, dist_px: float, idx1: int, idx2: int, image_shape: Tuple[int, int]) -> float:
         """
-        Calculate mm using configured camera params or MiDaS depth override.
+        Calcular mm usando parámetros de cámara configurados o anulación de profundidad MiDaS.
         """
-        # Method 1: Reference Scale (Local Width)
-        if self.known_width_mm and self.known_width_mm > 0:
+        image_height = image_shape[0]
+        #Metodo 1: Escala de Referencia (Ancho Local)
+        if not getattr(self, 'use_fixed_depth', False) and self.known_width_mm and self.known_width_mm > 0:
             if idx1 < len(self.contours) and idx2 < len(self.contours):
                  _, _, w1, _ = cv2.boundingRect(self.contours[idx1])
                  _, _, w2, _ = cv2.boundingRect(self.contours[idx2])
@@ -68,32 +83,53 @@ class BaseAnalyzer:
                  if avg_px > 0:
                      return dist_px * (self.known_width_mm / avg_px)
 
-        # Method 2: MiDaS Local Depth
-        local_dist_mm = getattr(self, 'cam_distance_mm', None)
-        
-        if self.midas_depth_map is not None and local_dist_mm:
-            # Use depth map to calculate distance based on local depth values.
-            pass
+        #Metodo 2: Profundidad Local MiDaS (Metrología con IA)
+        base_dist = getattr(self, 'cam_distance_mm', None)
+        if not getattr(self, 'use_fixed_depth', False) and self.midas_depth_map is not None and base_dist:
+            h_map, w_map = self.midas_depth_map.shape
+            
+            #Obtener centros de los dos objetos
+            pts = []
+            for idx in [idx1, idx2]:
+                M = cv2.moments(self.contours[idx])
+                cx = int(M["m10"] / M["m00"]) if M["m00"] != 0 else 0
+                cy = int(M["m01"] / M["m00"]) if M["m00"] != 0 else 0
+                pts.append((max(0, min(w_map-1, cx)), max(0, min(h_map-1, cy))))
+            
+            #Valor de profundidad promedio en el mapa MiDaS para este par
+            val1 = self.midas_depth_map[pts[0][1], pts[0][0]]
+            val2 = self.midas_depth_map[pts[1][1], pts[1][0]]
+            avg_local_val = (val1 + val2) / 2.0
+            
+            #Referencia al centro (donde se asume que base_dist es correcto)
+            center_val = self.midas_depth_map[h_map//2, w_map//2]
+            
+            if avg_local_val > 0 and center_val > 0:
+                local_dist = base_dist * (center_val / avg_local_val)
+                return self.pixels_to_mm(dist_px, image_shape, distance_mm_override=local_dist)
 
-        # Method 3: Global Pinhole
-        return self.pixels_to_mm(dist_px, image_height)
+        #Metodo 3: Pinhole Global
+        #Aplicar la compensación de pixeles antes de convertir a mm
+        #(Si el hueco se ve más pequeño, se suman pixeles de compensación)
+        adjusted_dist_px = max(0, dist_px + getattr(self, 'metrology_offset_px', 0.0))
+        return self.pixels_to_mm(adjusted_dist_px, image_shape)
 
     def draw_results(self, image: np.ndarray, draw_classes: bool = False) -> np.ndarray:
-        # Prepare lines data for visualizer
+        #Preparar datos de líneas para el visualizador
         lines_to_draw = []
-        h = image.shape[0]
+        shape = image.shape
         
         for idx1, idx2, dist_px, p1, p2 in self.distances:
-            dist_mm = self.get_mm_distance_for_pair(dist_px, idx1, idx2, h)
+            dist_mm = self.get_mm_distance_for_pair(dist_px, idx1, idx2, shape)
             text = f"{dist_px:.0f}px"
             if dist_mm > 0:
                 text += f" ({dist_mm:.1f}mm)"
             lines_to_draw.append((p1, p2, text))
             
-        # 1. Contours & Labels
+        #1. Contornos y Etiquetas
         img_out = viz.draw_contours_and_labels(image, self.contours, self.detections, draw_classes)
         
-        # 2. Lines
+        #2. Líneas
         img_out = viz.draw_distance_lines(img_out, lines_to_draw)
         
         return img_out
@@ -106,7 +142,7 @@ class BaseAnalyzer:
         box_i = cv2.boundingRect(c_i)
         box_j = cv2.boundingRect(c_j)
         
-        # Check params
+        #Verificar parámetros
         xi, yi, wi, hi = box_i
         xj, yj, wj, hj = box_j
         
@@ -114,7 +150,7 @@ class BaseAnalyzer:
         if not overlap_metrics:
              return (i, j, float('inf'), None, None)
              
-        # Determine top/bottom
+        #Determinar arriba/abajo
         ci_y = yi + hi/2
         cj_y = yj + hj/2
         
@@ -127,8 +163,8 @@ class BaseAnalyzer:
         return (i, j, dist, p1, p2)
 
     def normalize_contours_and_classes(self, image_shape):
-        """Helper to ensure self.contours and self.classes are populated after specialized analysis."""
-        # For legacy logic in calculate_distances which relies on self.contours
+        """Ayuda para asegurar que self.contours y self.classes estén poblados después del análisis especializado."""
+        #Para lógica legada en calculate_distances que depende de self.contours
         pass
 
     def calculate_distances(self):
@@ -141,7 +177,7 @@ class BaseAnalyzer:
 
         candidates = []
         for pair in pairs:
-            # We enforce vertical analysis for 'Tizas' essentially
+            #Se impone análisis vertical para las tizas esencialmente
             res = self._calculate_pair_distance(pair)
             if res[2] != float('inf'):
                 candidates.append(res)
@@ -161,11 +197,11 @@ class BaseAnalyzer:
                 ex_x = ex_p1[0]
                 ex_y_range = (min(ex_p1[1], ex_p2[1]), max(ex_p1[1], ex_p2[1]))
                 
-                # Existe conflicto solo si están en la misma columna X Y los segmentos se solapan verticalmente
+                #Existe conflicto solo si están en la misma columna X y los segmentos se solapan verticalmente
                 if abs(cand_x - ex_x) < 50:
-                    # Verificar solapamiento de rangos Y
+                    #Verificar solapamiento de rangos Y
                     overlap_y = max(0, min(cand_y_range[1], ex_y_range[1]) - max(cand_y_range[0], ex_y_range[0]))
-                    if overlap_y > 10: # Si se solapan más de 10px, es la misma medida
+                    if overlap_y > 10: #Si se solapan más de 10px, es la misma medida
                         conflict = True
                         break
             
@@ -176,13 +212,13 @@ class BaseAnalyzer:
 
     def set_camera_params(self, distance_mm: float, focal_length_mm: float = 4.0, sensor_height_mm: float = 3.6, max_depth_limit_mm: float = 2337.0):
         """
-        Set parameters for converting pixels to millimeters using Pinhole Camera Model.
+        Establecer parámetros para convertir píxeles a milímetros usando el Modelo de Cámara Pinhole.
         
         Args:
-            distance_mm: Distance from camera to object (Depth).
-            focal_length_mm: Physical focal length of lens.
-            sensor_height_mm: Physical height of the sensor.
-            max_depth_limit_mm: Maximum depth considered valid.
+            distance_mm: Distancia de la cámara al objeto (Profundidad).
+            focal_length_mm: Distancia focal física del lente.
+            sensor_height_mm: Altura física del sensor.
+            max_depth_limit_mm: Profundidad máxima considerada válida.
         """
         self.cam_distance_mm = distance_mm
         self.cam_focal_length_mm = focal_length_mm
@@ -192,26 +228,26 @@ class BaseAnalyzer:
 
     def calibrate_with_depth_map(self, image_height_px):
         """
-        Calculates and updates the Z-depth (distance) for all detected objects.
-        Handles three modes:
-        1. Fixed Depth: All objects use the global camera distance.
-        2. Auto-Calibration: Uses a known physical width of objects to calibrate the depth map.
-        3. Background Anchoring: Uses the depth map anchored to the global camera distance.
+        Calcula y actualiza la profundidad Z (distancia) para todos los objetos detectados.
+        Maneja tres modos:
+        1. Profundidad Fija: Todos los objetos usan la distancia global de la cámara.
+        2. Autocalibración: Usa un ancho físico conocido de objetos para calibrar el mapa de profundidad.
+        3. Anclaje de Fondo: Usa el mapa de profundidad anclado a la distancia global de la cámara.
         """
         if not self.contours or not hasattr(self, 'detections'):
             return
 
-        # 1. Initialize Baseline Z
+        #1. Inicializar Baseline Z
         base_z = getattr(self, 'cam_distance_mm', 1000.0)
         
-        # Determine Calibration Constant if using Depth Map
+        #Determinar Constante de Calibración si se usa Mapa de Profundidad con IA
         avg_const = None
         h_map, w_map = (0, 0)
         if self.midas_depth_map is not None:
             h_map, w_map = self.midas_depth_map.shape
             
             if self.known_width_mm and self.known_width_mm > 0:
-                # Mode: Auto-Calibration (Metric Width -> Z -> Const)
+                #Modo: Autocalibración (Ancho Métrico -> Z -> Constante)
                 f_px = (self.cam_focal_length_mm * image_height_px) / self.cam_sensor_height_mm
                 if f_px > 0:
                     consts = []
@@ -231,19 +267,19 @@ class BaseAnalyzer:
                     
                     if consts:
                         avg_const = np.median(consts)
-                        # Also update global cam distance to match the "center" of this calibration
+                        #Actualizar también la distancia global de la cámara para que coincida con el "centro" de esta calibración
                         center_val = self.midas_depth_map[h_map//2, w_map//2]
                         if center_val > 0:
                             self.cam_distance_mm = avg_const / center_val
                             base_z = self.cam_distance_mm
 
             elif getattr(self, 'use_background_anchoring', False):
-                # Mode: Background Anchoring (Global Distance -> Const)
+                #Modo: Anclaje de Fondo (Distancia Global -> Constante)
                 center_val = self.midas_depth_map[h_map//2, w_map//2]
                 if center_val > 0:
                     avg_const = base_z * center_val
 
-        # 2. Assign Z to Detections
+        #2. Asignar Z a Detecciones
         for det in self.detections:
             cnt = det.get('contour')
             if cnt is None: continue
@@ -253,7 +289,7 @@ class BaseAnalyzer:
             if getattr(self, 'use_fixed_depth', False):
                 final_z = base_z
             elif avg_const is not None and self.midas_depth_map is not None:
-                # Use local depth map value
+                #Uso de valor de mapa de profundidad local
                 M = cv2.moments(cnt)
                 cx = int(M["m10"] / M["m00"]) if M["m00"] != 0 else 0
                 cy = int(M["m01"] / M["m00"]) if M["m00"] != 0 else 0
@@ -263,7 +299,7 @@ class BaseAnalyzer:
                 if local_val > 0:
                     final_z = avg_const / local_val
             
-            # Apply Global Calibration Factors (Bias & Factor)
+            #Aplicar Factores de Calibración Global (Bias y Factor)
             final_z = (final_z * getattr(self, 'depth_factor', 1.0)) + getattr(self, 'depth_bias_mm', 0.0)
             det['z_depth'] = final_z
 
@@ -271,25 +307,33 @@ class BaseAnalyzer:
         if avg_const: 
             print(f"Auto-Calibration: Calculated Avg_Const={avg_const:.2f} using {len(self.contours)} objects.")
         elif getattr(self, 'use_fixed_depth', False):
-             pass # Already printed mode
+             pass
         else:
             print(f"Manual/Fixed Depth applied: {base_z:.1f}mm")
 
     def get_depth_map_image(self, target_shape=None):
         return viz.visualize_depth_map(self.midas_depth_map, target_shape)
 
-
-
-
-
-    def pixels_to_mm(self, pixels: float, image_height_px: int, distance_mm_override: float = None) -> float:
-        dist = distance_mm_override if distance_mm_override is not None else getattr(self, 'cam_distance_mm', None)
-        f_mm = getattr(self, 'cam_focal_length_mm', 0)
-        s_h = getattr(self, 'cam_sensor_height_mm', 0)
+    def pixels_to_mm(self, pixels: float, image_shape: Tuple[int, int, int], distance_mm_override: float = None) -> float:
+        #1. Obtener distancia base
+        dist = distance_mm_override if distance_mm_override is not None else getattr(self, 'cam_distance_mm', 1000.0)
         
-        return geom.pixels_to_mm_pinhole(pixels, image_height_px, dist, f_mm, s_h)
-
-
+        #2. Aplicar Factores de Calibración
+        if distance_mm_override is None:
+            factor = getattr(self, 'depth_factor', 1.0)
+            bias = getattr(self, 'depth_bias_mm', 0.0)
+            calibrated_dist = (dist * factor) + bias
+        else:
+            calibrated_dist = dist
+        
+        #3. Metrología Pinhole Standard
+        f_mm = getattr(self, 'cam_focal_length_mm', 4.3)
+        s_h = getattr(self, 'cam_sensor_height_mm', 4.5)
+        
+        #IMPORTANTE: El sensor_height_mm (4.5) siempre se asocia al lado CORTO del sensor/imagen
+        h_px = min(image_shape[0], image_shape[1]) 
+        
+        return geom.pixels_to_mm_pinhole(pixels, h_px, calibrated_dist, f_mm, s_h)
 
 class RoboflowAnalyzer(BaseAnalyzer):
     def __init__(self, api_key: str, model_id: str):
@@ -303,17 +347,16 @@ class RoboflowAnalyzer(BaseAnalyzer):
             api_key=api_key
         )
         self.model_id = model_id
-        self.detections = [] # Store detection metadata
+        self.detections = [] #Almacenamiento de metadatos de detección
 
     def analyze(self, image: np.ndarray, return_intermediates=False, task_type='general', view_depth: bool = False) -> np.ndarray:
-        # Task type: 'general' (Tizas) or 'classification_only' (Resistencias)
+        #Tipo de tarea: 'general' (Tizas) o 'classification_only' (Resistencias)
         if self.midas is not None:
             self.midas_depth_map = self.midas.predict_depth(image)
             
             if view_depth:
                 return self.get_depth_map_image(target_shape=image.shape)
 
-        
         import tempfile
         import os
         
@@ -331,37 +374,35 @@ class RoboflowAnalyzer(BaseAnalyzer):
         
         if 'predictions' in results:
             for pred in results['predictions']:
-                # Extract class
+                #Extraer clase
                 class_name = pred.get('class', 'unknown')
                 confidence = pred.get('confidence', 0.0)
 
-                # Geometry
+                #Extracción de geometría (Raw)
                 cnt = None
+                
                 if 'points' in pred and len(pred['points']) > 0:
                     pts = []
                     for p in pred['points']:
                         pts.append([int(p['x']), int(p['y'])])
                     cnt = np.array(pts, dtype=np.int32).reshape(-1, 1, 2)
                 else:
-                    x = int(pred['x'])
-                    y = int(pred['y'])
-                    w = int(pred['width'])
-                    h = int(pred['height'])
-                    x1 = int(x - w/2)
-                    y1 = int(y - h/2)
-                    x2 = int(x + w/2)
-                    y2 = int(y + h/2)
+                    x, y = int(pred['x']), int(pred['y'])
+                    w, h = int(pred['width']), int(pred['height'])
+                    x1, y1 = int(x - w/2), int(y - h/2)
+                    x2, y2 = int(x + w/2), int(y + h/2)
                     cnt = np.array([[[x1, y1]],[[x2, y1]],[[x2, y2]],[[x1, y2]]], dtype=np.int32)
                 
-                self.contours.append(cnt)
-                self.detections.append({'class': class_name, 'confidence': confidence, 'contour': cnt})
+                if cnt is not None:
+                    self.contours.append(cnt)
+                    self.detections.append({'class': class_name, 'confidence': confidence, 'contour': cnt})
 
-        # Logic Branch based on expected usage
+        #Rama lógica basada en el uso esperado
         if task_type == 'resistencias':
-             self.contours.sort(key=lambda c: cv2.boundingRect(c)[0]) # Sort by x (left to right)
+             self.contours.sort(key=lambda c: cv2.boundingRect(c)[0]) #Ordenar por x (izquierda a derecha)
              res_img = self.draw_results(image, draw_classes=True)
         else:
-            # Standard (Tizas) - Call calibration
+            #Estándar (Tizas) - Llamada a calibración
             self.calibrate_with_depth_map(image.shape[0])
             self.contours.sort(key=cv2.contourArea, reverse=True)
             self.calculate_distances()
@@ -501,11 +542,11 @@ if __name__ == "__main__":
     import glob
     import sys
 
-    # --- CONFIG ---
-    USE_OPTION_B = False # RT-DETR
-    USE_OPTION_C = False # Roboflow
+    #---CONFIG---
+    USE_OPTION_B = False #RT-DETR
+    USE_OPTION_C = True #Roboflow (Cambiado a True por defecto para pruebas)
     
-    # Check args or hardcode for testing
+    #Verificar argumentos o hardcodear para pruebas
     if len(sys.argv) > 1 and sys.argv[1] == 'roboflow':
         USE_OPTION_C = True
     elif len(sys.argv) > 1 and sys.argv[1] == 'rtdetr':
@@ -514,7 +555,7 @@ if __name__ == "__main__":
     MODEL_PATH = "rtdetr.pt" 
     ROBOFLOW_API_KEY = os.environ.get("ROBOFLOW_API_KEY", "YOUR_API_KEY") 
     ROBOFLOW_MODEL_ID = "horno2/2"
-    # --------------
+    #--------------
 
     BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
     IMG_DIR = os.path.join(BASE_DIR, "data_loader", "img")
@@ -530,7 +571,7 @@ if __name__ == "__main__":
 
     print(f"Found {len(image_files)} images starting with 'b' in {IMG_DIR}")
 
-    # Analyzer Selection
+    #Selección de Analizador
     analyzer = None
     
     if USE_OPTION_C:
@@ -538,7 +579,7 @@ if __name__ == "__main__":
         analyzer = RoboflowAnalyzer(api_key=ROBOFLOW_API_KEY, model_id=ROBOFLOW_MODEL_ID)
         
     elif USE_OPTION_B:
-         # Check for model file if Option B is requested
+         #Verificar archivo de modelo si se solicita la Opción B
         full_model_path = os.path.join(BASE_DIR, MODEL_PATH)
         if not os.path.exists(full_model_path):
             print(f"Model file not found at {full_model_path}. Defaulting to Option A.")
@@ -567,7 +608,7 @@ if __name__ == "__main__":
             cv2.imwrite(os.path.join(OUTPUT_DIR, f"result_roboflow_{filename}"), result_image)
             print(f"Saved Roboflow result for {filename}")
         else:
-            # Traditional
+            #Tradicional
             result_image, mask, processed_mask = analyzer.analyze(image, return_intermediates=True)
             cv2.imwrite(os.path.join(OUTPUT_DIR, f"mask_{filename}"), mask)
             cv2.imwrite(os.path.join(OUTPUT_DIR, f"result_{filename}"), result_image)

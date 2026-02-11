@@ -1,3 +1,13 @@
+"""
+Núcleo de Ejecución (Core):
+Este archivo orquesta el bucle principal de la aplicación cuando se ejecuta localmente (no web).
+Conecta las piezas: Cámara -> Analizador -> Pantalla.
+
+Funciones:
+- run_video_mode: Bucle infinito para video en tiempo real. Captura frame, manda analizar, muestra resultado, gestiona tecla 'q' para salir.
+- run_images_mode: Procesa una lista de imágenes estáticas una por una, útil para validación o depuración paso a paso.
+- visualize_frame: Utilidad para mostrar múltiples ventanas (Original, Máscara, Resultado) usando Matplotlib.
+"""
 import cv2
 import os
 import time
@@ -6,13 +16,13 @@ import matplotlib.pyplot as plt
 
 
 def visualize_frame(axes, image_rgb, mask, roi):
-    """Función auxiliar para actualizar los gráficos"""
+    """Función auxiliar para actualizar los gráficos."""
     images = [image_rgb, mask, roi]
     titles = ["Fuente", "Mascara", "ROI + Distancias"]
     
     for ax, title, img in zip(axes, titles, images):
         ax.clear()
-        if len(img.shape) == 2: # Si es escala de grises
+        if len(img.shape) == 2: #Si es escala de grises
             ax.imshow(img, cmap='gray')
         else:
             ax.imshow(img)
@@ -20,7 +30,7 @@ def visualize_frame(axes, image_rgb, mask, roi):
         ax.axis("off")
 
 def run_video_mode(analyzer, source):
-    """Ejecuta el análisis sobre un stream de video (RTSP o USB)"""
+    """Ejecuta el análisis sobre un stream de video (RTSP o USB)."""
     cap = cv2.VideoCapture(source)
     if not cap.isOpened():
         print(f"Error: No se pudo abrir la fuente de video: {source}")
@@ -38,29 +48,19 @@ def run_video_mode(analyzer, source):
                 cap = cv2.VideoCapture(source)
                 continue
 
-            # Procesamiento usando método de alto nivel 'analyze'
-            # Retorna una tupla (imagen_resultado, mascara_raw, mascara_procesada)
+            #Procesamiento usando el método de alto nivel 'analyze'
             try:
                 res_img, combined_mask, processed_mask = analyzer.analyze(frame, return_intermediates=True)
             except Exception as e:
                 print(f"Error en analisis: {e}")
                 continue
             
-            # Use result image directly
+            #Uso directo de la imagen de resultado
             final_display = res_img
-
-            # Si hay mascara procesada, podemos visualizarla tambien concatenandola? 
-            # O simplemente mostrar la imagen resultado que ya tiene dibujado todo.
-            # Por simplicidad, mostramos el resultado final.
-            
-            # Imprimir distancia en consola si se detecta
-            if analyzer.contours and len(analyzer.contours) >= 2 and analyzer.distances:
-                # Solo imprimir esporadicamente o en el frame
-                pass 
 
             cv2.imshow("Smart Factory - Video Analysis", final_display)
             
-            # Break loop on 'q'
+            #Detener ciclo con la tecla 'q'
             if cv2.waitKey(1) & 0xFF == ord('q'):
                 break
 
@@ -71,7 +71,7 @@ def run_video_mode(analyzer, source):
         cv2.destroyAllWindows()
 
 def run_images_mode(analyzer, folder_path):
-    """Ejecuta el análisis sobre una carpeta de imágenes"""
+    """Ejecuta el análisis sobre una carpeta de imágenes."""
     if not os.path.exists(folder_path):
         print(f"Error: La carpeta {folder_path} no existe.")
         return
@@ -79,7 +79,7 @@ def run_images_mode(analyzer, folder_path):
     images = [f for f in os.listdir(folder_path) if f.lower().endswith(('.png', '.jpg', '.jpeg'))]
     print(f"Se encontraron {len(images)} imágenes en {folder_path}")
 
-    # Modo no interactivo (bloqueante) para ver imagen por imagen
+    #Modo interactivo para ver imagen por imagen
     for img_name in images:
         full_path = os.path.join(folder_path, img_name)
         print(f"Procesando: {img_name}")
@@ -87,7 +87,7 @@ def run_images_mode(analyzer, folder_path):
         frame = cv2.imread(full_path)
         if frame is None: continue
 
-        # Procesamiento
+        #Procesamiento
         res_img, combined_mask, processed_mask = analyzer.analyze(frame, return_intermediates=True)
         
         roi_vis = np.zeros((100,100,3), dtype='uint8')
@@ -104,7 +104,7 @@ def run_images_mode(analyzer, folder_path):
         else:
             print("  -> Menos de 2 contornos detectados.")
 
-        # Mostrar
+        #Visualización
         frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         roi_rgb = cv2.cvtColor(roi_vis, cv2.COLOR_BGR2RGB)
 
@@ -112,4 +112,4 @@ def run_images_mode(analyzer, folder_path):
         visualize_frame(axes, frame_rgb, combined_mask, roi_rgb)
         
         fig.suptitle(f"Archivo: {img_name} (Cierra la ventana para continuar)", fontsize=16)
-        plt.show() # Bloquea hasta que el usuario cierra la ventana
+        plt.show() #Bloqueo hasta cerrar la ventana

@@ -1,3 +1,12 @@
+"""
+Módulo de Visualización:
+Encargado únicamente de "pintar" sobre la imagen. Recibe datos crudos (coordenadas, textos) y devuelve una imagen bonita para el usuario.
+
+Funciones Principales:
+- draw_contours_and_labels: Dibuja las líneas azules alrededor de los objetos y etiquetas de texto (Clase, Z-Depth).
+- draw_distance_lines: Dibuja las líneas rojas de medición y las cajas negras con el texto en verde de la distancia en mm.
+- visualize_depth_map: Convierte la matriz de profundidad (datos abstractos) en una imagen de mapa de calor (colores Magma) para que sea visible por humanos.
+"""
 import cv2
 import numpy as np
 from typing import List, Tuple, Dict, Optional
@@ -14,10 +23,10 @@ def draw_contours_and_labels(image: np.ndarray,
     else:
         output = image.copy()
 
-    # 1. Dibujar Contornos
+    #1. Dibujar Contornos
     cv2.drawContours(output, contours, -1, (255, 0, 0), 2)
 
-    # 2. Dibujar Etiquetas (Clases / Profundidad)
+    #2. Dibujar Etiquetas (Clases / Profundidad)
     if detections:
         for det in detections:
             cnt = det.get('contour')
@@ -35,7 +44,7 @@ def draw_contours_and_labels(image: np.ndarray,
             
             label_str = " | ".join(l for l in labels if l)
 
-            # Encontrar centro
+            #Encontrar centro
             M = cv2.moments(cnt)
             if M["m00"] != 0:
                 cX = int(M["m10"] / M["m00"])
@@ -44,8 +53,8 @@ def draw_contours_and_labels(image: np.ndarray,
                 x, y, w, h = cv2.boundingRect(cnt)
                 cX, cY = x + w//2, y + h//2
                 
-            # Color basado en keywords
-            color = (0, 255, 0) # Green default
+            #Color basado en palabras clave
+            color = (0, 255, 0) #Verde por defecto
             upper_lbl = label_str.upper()
             if "OFF" in upper_lbl: color = (0, 0, 255)
             elif "ON" in upper_lbl: color = (0, 255, 0)
@@ -58,21 +67,21 @@ def draw_contours_and_labels(image: np.ndarray,
 def draw_distance_lines(image: np.ndarray, 
                        lines_data: List[Tuple[Tuple[int, int], Tuple[int, int], str]]) -> np.ndarray:
     """
-    Dibuja líneas de distancia y sus etiquetas de texto pre-calculadas.
+    Dibuja líneas de distancia y sus etiquetas de texto precalculadas.
     lines_data: Lista de tuplas (punto1, punto2, texto_etiqueta)
     """
     output = image
     
     for p1, p2, text_str in lines_data:
-        cv2.line(output, p1, p2, (0, 0, 255), 2) # Línea Roja
+        cv2.line(output, p1, p2, (0, 0, 255), 2) #Línea Roja
         
         midpoint = ((p1[0] + p2[0])//2, (p1[1] + p2[1])//2)
         
-        # Fondo negro para texto
+        #Fondo negro para texto
         (tw, th), _ = cv2.getTextSize(text_str, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
         cv2.rectangle(output, (midpoint[0], midpoint[1] - th - 5), (midpoint[0] + tw, midpoint[1] + 5), (0,0,0), -1)
         
-        # Texto Verde
+        #Texto Verde
         cv2.putText(output, text_str, midpoint,
                     cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
                     
@@ -86,7 +95,7 @@ def visualize_depth_map(depth_map: np.ndarray, target_shape: Optional[Tuple[int,
         
     d_min = depth_map.min()
     d_max = depth_map.max()
-    # Normalize 0-255
+    #Normalización 0-255
     d_norm = (depth_map - d_min) / (d_max - d_min + 1e-6)
     d_norm = (d_norm * 255).astype(np.uint8)
     

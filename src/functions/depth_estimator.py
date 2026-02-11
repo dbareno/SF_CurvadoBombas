@@ -1,3 +1,13 @@
+"""
+Estimador de Profundidad (MiDaS):
+Encapsula el modelo de Inteligencia Artificial 'MiDaS' (Monocular Depth Estimation).
+Su función es estimar qué tan lejos está cada píxel de la cámara basándose solo en una imagen 2D.
+
+Lógica:
+- Carga el modelo de redes neuronales (PyTorch).
+- predict_depth: Recibe una imagen RGB y devuelve una matriz (mapa de calor) donde valores altos significan "cerca" y bajos "lejos".
+- get_metric_depth: Intenta convertir ese mapa abstracto a milímetros reales si se le da una referencia de distancia conocida.
+"""
 import torch
 import cv2
 import numpy as np
@@ -6,14 +16,14 @@ import os
 class MidasDepthEstimator:
     def __init__(self, model_type="MiDaS_small"):
         """
-        Initialize MiDaS model.
-        model_type options: "MiDaS_small" (fastest), "DPT_Hybrid" (more accurate), "DPT_Large" (most accurate)
+        Inicialización del modelo MiDaS.
+        Opciones de model_type: "MiDaS_small" (más rápido), "DPT_Hybrid" (más preciso), "DPT_Large" (máxima precisión)
         """
         self.device = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
         print(f"Loading MiDaS ({model_type}) on {self.device}...")
         
         try:
-            # First attempt: standard torch.hub (requires internet)
+            #Primer intento: carga estándar desde torch.hub (requiere internet)
             self.midas = torch.hub.load("intel-isl/MiDaS", model_type, trust_repo=True)
             self.midas_transforms = torch.hub.load("intel-isl/MiDaS", "transforms")
         except Exception as e:
@@ -35,7 +45,7 @@ class MidasDepthEstimator:
         self.midas.to(self.device)
         self.midas.eval()
         
-        # Select appropriate transform
+        #Selección de la transformación adecuada
         if model_type == "MiDaS_small":
             self.transform = self.midas_transforms.small_transform
         else:
@@ -43,11 +53,11 @@ class MidasDepthEstimator:
 
     def predict_depth(self, image: np.ndarray, use_flip_aug: bool = True) -> np.ndarray:
         """
-        Returns a relative inverse depth map in float32.
+        Retorna un mapa de profundidad relativa inversa en float32.
         """
         img_rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
         
-        # 1. Preparar batch
+        #1. Preparación del batch
         input_batch = self.transform(img_rgb).to(self.device)
         
         if use_flip_aug:
@@ -58,7 +68,7 @@ class MidasDepthEstimator:
         with torch.no_grad():
             prediction = self.midas(input_batch)
             
-            # 2. Redimensionar
+            #2. Redimensionamiento
             prediction = torch.nn.functional.interpolate(
                 prediction.unsqueeze(1),
                 size=img_rgb.shape[:2],
@@ -75,17 +85,17 @@ class MidasDepthEstimator:
 
         depth_map = prediction.cpu().numpy()
         
-        # 3. Refinamiento Seguro (Evita el error de ximgproc)
+        #3. Refinamiento Seguro
         try:
             if hasattr(cv2, 'ximgproc'):
-                # Si tienes la versión contrib, usamos el filtro guiado (mejor calidad)
+                #Uso de filtro guiado si está disponible la versión contrib (mejor calidad)
                 d_min, d_max = depth_map.min(), depth_map.max()
                 d_norm = ((depth_map - d_min) / (d_max - d_min + 1e-6) * 255).astype(np.uint8)
                 refined = cv2.ximgproc.guidedFilter(guide=image, src=d_norm, radius=8, eps=50)
-                # Volver a escala original float
+                #Retorno a escala float original
                 return (refined.astype(np.float32) / 255.0) * (d_max - d_min) + d_min
             else:
-                # Fallback: Suavizado bilateral para preservar bordes si no hay ximgproc
+                #Respaldo: Suavizado bilateral para preservar bordes
                 return cv2.bilateralFilter(depth_map.astype(np.float32), 9, 75, 75)
         except Exception as e:
             print(f"Refinement failed, returning raw depth: {e}")
@@ -93,13 +103,9 @@ class MidasDepthEstimator:
 
     def get_metric_depth(self, image: np.ndarray, known_distance_mm: float, ref_point: tuple = None) -> np.ndarray:
         """
-        Returns an estimated metric depth map in mm.
-        Requires one known distance at a reference point (x, y) to calibrate scale.
-        If ref_point is None, uses the center of the image.
-        
-        Formula:
-        Distance = C / Prediction
-        C = KnownDistance * Prediction_at_Ref
+        Retorna un mapa de profundidad métrica estimado en mm.
+        Requiere una distancia conocida en un punto de referencia para calibrar la escala.
+        Si ref_point es None, usa el centro de la imagen.
         """
         relative_depth_map = self.predict_depth(image)
         
@@ -109,24 +115,19 @@ class MidasDepthEstimator:
         else:
             ref_x, ref_y = ref_point
             
-        # Clamp coordinates
+        #Limitación de las coordenadas
         ref_x = max(0, min(w-1, int(ref_x)))
         ref_y = max(0, min(h-1, int(ref_y)))
         
         pred_at_ref = relative_depth_map[ref_y, ref_x]
         
-        # Avoid division by zero
+        #Evitar división por cero
         if pred_at_ref <= 0: pred_at_ref = 0.0001
         
-        # Calculate calibration constant
-        # relative_depth ~ 1 / distance
-        # distance = scale / relative_depth
-        # scale = distance * relative_depth
-        
+        #Cálculo de la constante de calibración
         scale_factor = known_distance_mm * pred_at_ref
         
-        # Metric Depth Map (mm) = scale / relative_depth_map
-        # Avoid div by zero in map
+        #Mapa de profundidad métrica (mm) = escala / mapa_de_profundidad_relativa
         safe_relative = relative_depth_map.copy()
         safe_relative[safe_relative <= 0] = 0.0001
         

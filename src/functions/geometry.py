@@ -1,4 +1,13 @@
 
+"""
+Módulo de Geometría Matemática:
+Este archivo es puramente matemático. No procesa imágenes, solo números y coordenadas.
+
+Funciones Clave:
+1. pixels_to_mm_pinhole: La fórmula maestra. Convierte una medida en píxeles a milímetros reales usando el Modelo de Cámara Estenopeica (Pinhole), basándose en la distancia focal y el tamaño del sensor.
+2. calculate_vertical_distance: Determina la distancia vertical exacta entre dos contornos, buscando el punto más bajo del de arriba y el más alto del de abajo.
+3. check_horizontal_overlap: Verifica si dos objetos están alineados verticalmente (solapados horizontalmente) para considerarlos un par válido (ej. tiza y su reflejo).
+"""
 import cv2
 import numpy as np
 from typing import Tuple, List, Optional
@@ -13,17 +22,24 @@ def calculate_vertical_distance(contour_top: np.ndarray, contour_bottom: np.ndar
     
     mid_x = start_overlap + overlap // 2
     
-    # We need to find the lowest point of the top contour near mid_x
-    # And the highest point of the bottom contour near mid_x
-    # However, for simplicity and robustness (as in original code), we use global max/min Y of the contours.
-    # Original logic used: max_y of top contour vs min_y of bottom contour.
+    #Se debe encontrar el punto más bajo del contorno superior cerca de mid_x
+    #Y el punto más alto del contorno inferior cerca de mid_x
     
-    # Ensure contours are Nx2
+    #Asegurar que los contornos sean Nx2
     c_top = contour_top.reshape(-1, 2)
     c_bottom = contour_bottom.reshape(-1, 2)
     
-    max_y_top = int(np.max(c_top[:, 1]))
-    min_y_bottom = int(np.min(c_bottom[:, 1]))
+    #Filtrar puntos dentro del rango de solapamiento X para más precisión
+    pts_top = c_top[(c_top[:, 0] >= start_overlap) & (c_top[:, 0] <= end_overlap)]
+    pts_bottom = c_bottom[(c_bottom[:, 0] >= start_overlap) & (c_bottom[:, 0] <= end_overlap)]
+    
+    if len(pts_top) > 0 and len(pts_bottom) > 0:
+        max_y_top = int(np.max(pts_top[:, 1]))
+        min_y_bottom = int(np.min(pts_bottom[:, 1]))
+    else:
+        #Respaldo a max/min global si no hay puntos en el rango
+        max_y_top = int(np.max(c_top[:, 1]))
+        min_y_bottom = int(np.min(c_bottom[:, 1]))
     
     vertical_distance = max(0, min_y_bottom - max_y_top)
     
@@ -35,7 +51,7 @@ def calculate_vertical_distance(contour_top: np.ndarray, contour_bottom: np.ndar
 def check_horizontal_overlap(rect1: Tuple[int, int, int, int], rect2: Tuple[int, int, int, int], min_overlap_ratio: float = 0.5) -> Optional[Tuple[int, int]]:
     """
     Verifica si dos rectángulos se solapan horizontalmente lo suficiente.
-    Retorna el rango de solapamiento (start, end) o None.
+    Retorna el rango de solapamiento (inicio, fin) o None.
     """
     x1, y1, w1, h1 = rect1
     x2, y2, w2, h2 = rect2
