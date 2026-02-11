@@ -248,14 +248,20 @@
         </label>
     </div>
 
-    <!-- Distance Slider (Only for Tizas) -->
-    <div id="distanceControl" style="width: 100%; max-width: 300px; margin-bottom: 20px;">
-        <label for="distRange" style="display: flex; justify-content: space-between; color: #ccc; margin-bottom: 5px;">
-            <span>Distancia al objeto:</span>
-            <span id="distValue" style="color: #00d2d3; font-weight: bold;">1000 mm</span>
+    <!-- Distance Input (Numeric instead of Slider) -->
+    <div id="distanceControl"
+        style="width: 100%; max-width: 320px; margin-bottom: 25px; background: rgba(255,255,255,0.05); padding: 15px; border-radius: 12px; border: 1px solid #333;">
+        <label for="distRange"
+            style="display: block; color: #888; margin-bottom: 10px; font-size: 0.9em; text-transform: uppercase; letter-spacing: 1px;">
+            Distancia Base (mm):
         </label>
-        <input type="range" id="distRange" min="100" max="7000" step="10" value="1000" style="width: 100%;"
-            oninput="document.getElementById('distValue').innerText = this.value + ' mm'">
+        <div style="display: flex; align-items: center; gap: 10px;">
+            <input type="number" id="distRange" min="100" max="9000" step="10" value="1000"
+                style="flex: 1; padding: 15px; background: #000; color: #00d2d3; border: 2px solid #444; border-radius: 8px; font-size: 22px; font-weight: bold; text-align: center; outline: none;">
+            <span style="color: #555; font-weight: bold;">MM</span>
+        </div>
+        <small style="color: #555; margin-top: 8px; display: block; font-size: 0.75em;">Distancia desde la cámara al
+            plano del vidrio.</small>
     </div>
 
     <!-- Camera Params Config -->
@@ -278,6 +284,14 @@
             <label style="display: flex; justify-content: space-between;">
                 <span>Bias Profundidad (mm):</span>
                 <input type="number" id="depthBias" value="0.0" step="1" style="width: 60px;">
+            </label>
+            <label style="display: flex; flex-direction: column; color: #48dbfb; margin-top: 5px;">
+                <div style="display: flex; justify-content: space-between; margin-bottom: 5px;">
+                    <span>Compensación Borde (px):</span>
+                    <span id="mOffsetValue" style="font-weight: bold;">0.0</span>
+                </div>
+                <input type="range" id="mOffset" min="-10" max="10" step="0.5" value="0.0" style="width: 100%;"
+                    oninput="document.getElementById('mOffsetValue').innerText = this.value">
             </label>
             <label style="display: flex; justify-content: space-between; align-items: center; color: #00d2d3;">
                 <span>Auto-Anclaje Fondo:</span>
@@ -454,6 +468,7 @@
                     sensor_h: s_h,
                     depth_calibration_factor: document.getElementById('depthFactor').value,
                     depth_bias_mm: document.getElementById('depthBias').value,
+                    metrology_offset_px: document.getElementById('mOffset').value,
                     camera_id: document.getElementById('cameraSelect').value,
                     view_depth: document.getElementById('viewDepthCheck').checked,
                     use_bg_anchor: document.getElementById('useBgAnchor').checked,
@@ -735,10 +750,13 @@
                         if (p.sensor_height_mm) document.getElementById('sensorH').value = p.sensor_height_mm;
                         if (p.depth_calibration_factor) document.getElementById('depthFactor').value = p.depth_calibration_factor;
                         if (p.depth_bias_mm) document.getElementById('depthBias').value = p.depth_bias_mm;
+                        if (p.metrology_offset_px) {
+                            document.getElementById('mOffset').value = p.metrology_offset_px;
+                            document.getElementById('mOffsetValue').innerText = p.metrology_offset_px;
+                        }
                         if (p.default_cam_distance_mm) {
                             const mm = p.default_cam_distance_mm;
                             document.getElementById('distRange').value = mm;
-                            document.getElementById('distValue').innerText = mm + ' mm';
                         }
                         log("Configuración inicial cargada del servidor.");
                     }
@@ -764,6 +782,7 @@
                         sensor_height_mm: sensorH,
                         depth_calibration_factor: depthFactor,
                         depth_bias_mm: depthBias,
+                        metrology_offset_px: parseFloat(document.getElementById('mOffset').value),
                         default_cam_distance_mm: dist_mm
                     }
                 })
