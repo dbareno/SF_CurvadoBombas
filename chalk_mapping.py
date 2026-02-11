@@ -1,3 +1,14 @@
+"""
+Sistema de Mapeo y Lógica de Control:
+Este es el archivo de toma de decisiones. Convierte coordenadas visuales en acciones físicas (apagar resistencias).
+
+Lógica Principal:
+1. map_to_global: Convierte coordenadas locales (de una cámara específica) a un sistema de coordenadas global del horno (0.0 a 1.0). Permite usar múltiples cámaras y fusionar sus datos.
+2. determine_switches_to_off:
+   - Verifica si las piezas "llegaron" (si la distancia entre tiza y reflejo es < umbral).
+   - Balanceo: Compara cómo avanza la curva en el frente vs el fondo. Si el frente baja más rápido que el fondo, sugiere apagar resistencias del frente para equilibrar.
+3. Carga y gestiona la configuración del horno (oven_config.json) para saber dónde está cada resistencia.
+"""
 import cv2
 import numpy as np
 import os
@@ -5,7 +16,7 @@ import sys
 import json
 import matplotlib.pyplot as plt
 
-# Añadir el path actual para importaciones
+#Añadir el path actual para importaciones
 sys.path.append(os.getcwd())
 
 from src.functions.analyzer import RoboflowAnalyzer, ContourAnalyzer
@@ -18,10 +29,10 @@ class ChalkMappingSystem:
         """
         print(f"--- Inicializando Sistema de Mapeo ({method}) ---")
         
-        # 1. Cargar Configuración Espacial
+        #1. Cargar Configuración Espacial
         self.config = self._load_config(config_path)
         
-        # 2. Inicializar Analizador
+        #2. Inicializar Analizador
         if method == 'roboflow':
             api_key = api_key or os.environ.get("ROBOFLOW_API_KEY", "YOUR_API_KEY")
             self.analyzer = RoboflowAnalyzer(api_key=api_key, model_id="horno2/2")
@@ -31,7 +42,7 @@ class ChalkMappingSystem:
         midas_type = self.config['control_params'].get('midas_model_type', 'MiDaS_small')
         self.analyzer.initialize_midas(model_type=midas_type)
         
-        # 3. Configuración de Hardware de Cámara (Defaults)
+        #3. Configuración de Hardware de Cámara (Valores por defecto)
         cam_dist = self.config['control_params'].get('default_cam_distance_mm', 1000.0)
         f_len = self.config['control_params'].get('focal_length_mm', 4.0)
         s_h = self.config['control_params'].get('sensor_height_mm', 3.6)
@@ -55,10 +66,10 @@ class ChalkMappingSystem:
             return json.load(f)
 
     def reload_config(self, path='oven_config.json'):
-        """Vuelve a cargar la configuración desde el disco y actualiza parámetros."""
+        """Recarga la configuración desde el disco y actualiza parámetros."""
         new_config = self._load_config(path)
         
-        # 1. Verificar si el modelo MiDaS ha cambiado para recargarlo
+        #1. Verificar si el modelo MiDaS ha cambiado para recargarlo
         old_midas_type = self.config.get('control_params', {}).get('midas_model_type', 'MiDaS_small')
         new_midas_type = new_config.get('control_params', {}).get('midas_model_type', 'MiDaS_small')
         
@@ -68,7 +79,7 @@ class ChalkMappingSystem:
 
         self.config = new_config
 
-        # 2. Actualizar parámetros en el analizador
+        #2. Actualizar parámetros en el analizador
         p = self.config.get('control_params', {})
         cam_dist = p.get('default_cam_distance_mm', 1000.0)
         f_len = p.get('focal_length_mm', 4.0)
@@ -82,10 +93,9 @@ class ChalkMappingSystem:
         self.analyzer.set_reference_width(width_mm=ref_w)
         self.analyzer.depth_bias_mm = bias
         self.analyzer.depth_factor = depth_factor
-        # print("--- Configuración Recargada ---")
 
     def _get_camera_config(self, camera_id):
-        """Helper para obtener la configuración de una cámara por su ID."""
+        """Ayuda para obtener la configuración de una cámara por su ID."""
         return next((c for c in self.config['cameras'] if c['id'] == camera_id), self.config['cameras'][0])
 
     def map_to_global(self, camera_id, x_local, z_mm):
@@ -96,21 +106,21 @@ class ChalkMappingSystem:
         x_min_win, x_max_win = cam_conf['x_window']
         z_min_win, z_max_win = cam_conf['z_window']
 
-        # 1. Proyectar X (Relativo al ancho de la ventana de la cámara)
+        #1. Proyectar X (Relativo al ancho de la ventana de la cámara)
         x_global = x_min_win + (x_local * (x_max_win - x_min_win))
 
-        # 2. Aplicar Factor de Calibración Global y Bias
+        #2. Aplicar Factor de Calibración Global y Bias
         depth_factor = self.config['control_params'].get('depth_calibration_factor', 1.0)
         depth_bias = self.config['control_params'].get('depth_bias_mm', 0.0)
         
-        # Z_calibrada = (Z_detectada * Factor) + Bias
+        #Z_calibrada = (Z_detectada * Factor) + Bias
         z_mm_calibrated = (z_mm * depth_factor) + depth_bias
         
-        # 3. Proyectar Z (Normalizado al límite del horno)
+        #3. Proyectar Z (Normalizado al límite del horno)
         max_z = self.config['control_params'].get('max_depth_limit_mm', 2000.0)
         z_norm = min(max(z_mm_calibrated / max_z, 0.0), 1.0)
         
-        # Ajustar por la ventana de profundidad de la cámara
+        #Ajustar por la ventana de profundidad de la cámara
         z_global = z_min_win + (z_norm * (z_max_win - z_min_win))
         
         return x_global, z_global
@@ -124,13 +134,13 @@ class ChalkMappingSystem:
         off_list = set()
         params = self.config['control_params']
         
-        # 1. Mapear tizas al espacio global
+        #1. Mapear tizas al espacio global
         global_chalks = []
         for c in chalks:
             gx, gz = self.map_to_global(camera_id, c['x_map'], c['z_mm'])
             global_chalks.append({**c, 'gx': gx, 'gz': gz})
 
-        # Helper para estados
+        #Ayuda para estados
         def get_res_state(off_set):
             res = []
             for r in self.config['resistors']:
@@ -139,13 +149,13 @@ class ChalkMappingSystem:
             return " | ".join(res)
 
         if not global_chalks:
-            return [], "Esperando tizas...\n" + get_res_state(off_list)
+            return [], "Esperando tizas...\n" + get_res_state(off_list), []
 
-        # 2. Verificar Condición de Arribo Global (Si todas las tizas detectadas llegaron)
+        #2. Verificar Condición de Arribo Global (Si todas las tizas detectadas llegaron)
         all_arrived = True
         relevant_dists = []
         for c in global_chalks:
-            # Encontrar el reflejo de esta tiza (distancia más pequeña entre sus pares)
+            #Encontrar el reflejo de esta tiza (distancia más pequeña entre sus pares)
             dists = [ref['dist_mm'] for ref in reflections if c['id'] in [chalks[ref['pair'][0]]['id'], chalks[ref['pair'][1]]['id']]]
             if dists:
                 min_d = min(dists)
@@ -153,14 +163,14 @@ class ChalkMappingSystem:
                 if min_d > params['final_threshold_mm']:
                     all_arrived = False
             else:
-                all_arrived = False # Falta información de alguna tiza
+                all_arrived = False #Falta información de alguna tiza
 
         if global_chalks and relevant_dists and all_arrived:
             off_list.update([r['name'] for r in self.config['resistors']])
-            return sorted(list(off_list)), ">>> ARRIBO: Proceso Finalizado.\n" + get_res_state(off_list)
+            return sorted(list(off_list)), ">>> ARRIBO: Proceso Finalizado.\n" + get_res_state(off_list), global_chalks
 
-        # 3. LÓGICA DE BALANCEO POR ZONA
-        # Identificar zonas X únicas de las resistencias
+        #3. LÓGICA DE BALANCEO POR ZONA
+        #Identificar zonas X únicas de las resistencias
         zones_x = []
         for r in self.config['resistors']:
             if r['x_range'] not in zones_x:
@@ -169,18 +179,18 @@ class ChalkMappingSystem:
         status_reports = []
         
         for z_range in zones_x:
-            # Tizas en esta zona
+            #Tizas en esta zona
             zone_chalks = [c for c in global_chalks if z_range[0] <= c['gx'] <= z_range[1]]
             
             if len(zone_chalks) < 2:
-                continue # No hay suficiente info para balancear esta zona
+                continue #No hay suficiente info para balancear esta zona
             
-            # Ordenar por profundidad (gz) para identificar Frente y Fondo
+            #Ordenar por profundidad (gz) para identificar Frente y Fondo
             sorted_by_gz = sorted(zone_chalks, key=lambda c: c['gz'])
             frente_c = sorted_by_gz[0]
             fondo_c = sorted_by_gz[-1]
             
-            # Obtener distancias de reflejos
+            #Obtener distancias de reflejos
             df = None
             db = None
             for ref in reflections:
@@ -191,7 +201,7 @@ class ChalkMappingSystem:
             if df is not None and db is not None:
                 diff = df - db
                 zone_name = "Zona"
-                # Intentar deducir nombre de zona (Izq, Cen, Der) del ID de la primera resistencia que coincide
+                #Intentar deducir nombre de zona (Izq, Cen, Der) del ID de la primera resistencia que coincide
                 for r in self.config['resistors']:
                     if r['x_range'] == z_range:
                         zone_name = r['id'].split('_')[0]
@@ -200,15 +210,15 @@ class ChalkMappingSystem:
                 if abs(diff) > params['balance_tolerance_mm']:
                     if df < db:
                         status_reports.append(f"{zone_name}: Ajuste F")
-                        # Apagar resistencias FRENTE y TECHO de esta zona
+                        #Apagar resistencias FRENTE y TECHO de esta zona
                         for r in self.config['resistors']:
-                            if r['x_range'] == z_range and r['z_range'][1] < 0.6: # Es frente o techo
+                            if r['x_range'] == z_range and r['z_range'][1] < 0.6: #Es frente o techo
                                 off_list.add(r['name'])
                     else:
                         status_reports.append(f"{zone_name}: Ajuste B")
-                        # Apagar resistencias FONDO de esta zona
+                        #Apagar resistencias FONDO de esta zona
                         for r in self.config['resistors']:
-                            if r['x_range'] == z_range and r['z_range'][0] > 0.4: # Es fondo
+                            if r['x_range'] == z_range and r['z_range'][0] > 0.4: #Es fondo
                                 off_list.add(r['name'])
                 else:
                     status_reports.append(f"{zone_name}: OK")
@@ -219,7 +229,7 @@ class ChalkMappingSystem:
     def visualize_oven_map(self, global_chalks):
         """Muestra la ubicación de las tizas en el mapa global del horno."""
         plt.figure(figsize=(8, 10))
-        # Dibujar resistencias
+        #Dibujar resistencias
         for r in self.config['resistors']:
             x1, x2 = r['x_range']
             z1, z2 = r['z_range']
@@ -227,33 +237,15 @@ class ChalkMappingSystem:
             plt.gca().add_patch(rect)
             plt.text(x1+0.05, z1+0.05, r['id'], fontsize=9, color='blue')
 
-        # Dibujar tizas
+        #Dibujar tizas
         for c in global_chalks:
             plt.scatter(c['gx'], c['gz'], marker='X', s=200, color='red')
             plt.text(c['gx'], c['gz']+0.02, f"Tiza {c['id']}", ha='center')
 
         plt.xlim(0, 1)
-        plt.ylim(1, 0) # Invertido: 0 arriba (Frente), 1 abajo (Fondo)
+        plt.ylim(1, 0) #Invertido: 0 arriba (Frente), 1 abajo (Fondo)
         plt.title("Mapa Global del Horno (Fusión Multicámara)")
         plt.xlabel("Ancho (Normalizado)")
         plt.ylabel("Profundidad (Normalizada)")
         plt.grid(True, alpha=0.3)
         plt.show()
-
-if __name__ == "__main__":
-    system = ChalkMappingSystem(method='contour')
-    
-    # Simulación Multicámara
-    # Cámara 1 (Izquierda) detecta una tiza de frente
-    cam1_chalks = [{'id': 1, 'x_map': 0.5, 'z_mm': 100.0}] # gx=0.25 si cam1 mira [0, 0.5]
-    
-    # Ejemplo de mapeo global
-    gx, gz = system.map_to_global("CAM_PILOTO", 0.5, 300.0)
-    print(f"Mapeo de Prueba (Piloto): X_Local=0.5, Z=300mm -> Global X={gx:.2f}, Z={gz:.2f}")
-
-    # Ejecutar lógica de balanceo con datos del config
-    mock_chalks = [{'id': 1, 'z_mm': 200.0, 'x_map': 0.5}, {'id': 3, 'z_mm': 800.0, 'x_map': 0.5}]
-    mock_refl = [{'pair': (0, 1), 'dist_mm': 15.0}, {'pair': (1,0), 'dist_mm': 25.0}]
-    
-    off, msg = system.determine_switches_to_off(mock_chalks, mock_refl)
-    print(f"\nResultado Lógica:\n{msg}")

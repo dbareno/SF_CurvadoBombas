@@ -1,3 +1,17 @@
+"""
+API para Aplicación Móvil:
+Servidor Flask ligero y optimizado para interactuar con la interfaz del celular (mobile.html).
+Actúa como el "cerebro" remoto del celular.
+
+Lógica de Flujo:
+1. Recibe una foto en Base64 desde el celular (/analyze).
+2. Decodifica la imagen y selecciona el analizador correcto (Tizas o Resistencias).
+3. Ejecuta el análisis y tambien la lógica de decisión "ChalkMappingSystem".
+4. Devuelve un JSON con:
+   - La imagen procesada (pintada) en Base64.
+   - Instrucciones claras (qué resistencias apagar).
+   - Datos de estado para actualizar la interfaz del usuario.
+"""
 import base64
 import cv2
 import numpy as np
@@ -8,28 +22,28 @@ from chalk_mapping import ChalkMappingSystem
 
 app = Flask(__name__)
 
-# --- CONFIG ---
-ROBOFLOW_API_KEY = "DTjjEXbFlgaVAQiTA8Ys" # API Key Provided
-MODEL_ID_TIZAS = "horno2/5"          # REPLACE WITH ACTUAL MODEL ID FOR TIZAS
-MODEL_ID_RESISTENCIAS = "muletillas-horno-2/1"        # REPLACE WITH ACTUAL MODEL ID FOR RESISTENCIAS
-# --------------
+#---CONFIG---
+ROBOFLOW_API_KEY = "DTjjEXbFlgaVAQiTA8Ys" #Clave de API proporcionada
+MODEL_ID_TIZAS = "horno2/5"          #ID del modelo para tizas
+MODEL_ID_RESISTENCIAS = "muletillas-horno-2/1"        #ID del modelo para resistencias
+#------------
 
-# Initialize Analyzers
+#Inicializar Analizadores
 analyzers = {}
 init_errors = {}
 
 print(f"Initializing Roboflow Analyzers with API Key: {ROBOFLOW_API_KEY}...")
 
-# --- 1. Inicializar Sistema de Mapeo (Tizas) ---
-# ChalkMappingSystem lee oven_config.json y carga el modelo correcto (Small, Hybrid o Large) de una vez.
+#---1. Inicializar Sistema de Mapeo (Tizas)---
+#ChalkMappingSystem lee oven_config.json y carga el modelo adecuado de una vez.
 chalk_mapper = ChalkMappingSystem(method='roboflow', api_key=ROBOFLOW_API_KEY)
 analyzers['tizas'] = chalk_mapper.analyzer
 
-# --- 2. Resistencias (Model Diferente) ---
+#---2. Resistencias (Modelo Diferente)---
 try:
     print(f"Loading Resistencias Model: {MODEL_ID_RESISTENCIAS}...")
     analyzers['resistencias'] = RoboflowAnalyzer(api_key=ROBOFLOW_API_KEY, model_id=MODEL_ID_RESISTENCIAS)
-    # Nota: El modelo de resistencias no suele necesitar MiDaS para profundidad
+    #Nota: El modelo de resistencias no suele necesitar MiDaS para profundidad
 except Exception as e:
     print(f"Error initializing Resistencias model: {e}")
     analyzers['resistencias'] = None
@@ -63,7 +77,7 @@ def save_config():
 
 @app.route('/analyze', methods=['POST'])
 def analyze():
-    # Recargar configuración del horno automáticamente
+    #Recargar configuración del horno automáticamente
     chalk_mapper.reload_config()
     
     try:
@@ -76,8 +90,8 @@ def analyze():
         if image_data == "data:,":
             return jsonify({'success': False, 'error': 'Empty image data (Camera not ready?)'})
 
-        # Select Analyzer based on mode
-        mode = data.get('mode', 'tizas') # Default to tizas
+        #Selección de analizador según el modo
+        mode = data.get('mode', 'tizas') #Por defecto tizas
         analyzer = analyzers.get(mode)
         
         if not analyzer:
@@ -87,7 +101,7 @@ def analyze():
                  'error': f"El modelo '{mode}' asignado no se encuentra inicializado. Error: {error_detail}"
              })
 
-        # Decode Base64
+        #Decodificación de Base64
         if "," in image_data:
             header, encoded = image_data.split(",", 1)
         else:
@@ -104,7 +118,7 @@ def analyze():
         if frame is None:
             return jsonify({'success': False, 'error': 'Failed to decode image'})
 
-        # LOGGING: Guardar captura para dataset/debug
+        #LOGGING: Guardar captura para dataset o depuración
         try:
             import datetime
             timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -114,7 +128,7 @@ def analyze():
         except Exception as log_e:
             print(f"Error logging image: {log_e}")
 
-        # --- UPDATE CAMERA DEPTH Params ---
+        #---ACTUALIZAR PARÁMETROS DE CÁMARA---
         dist_mm_val = data.get('distance_mm', '1000') 
         focal_len_val = data.get('focal_len', '4.3')
         sensor_h_val = data.get('sensor_h', '4.0')
@@ -131,44 +145,42 @@ def analyze():
             s_h = float(sensor_h_val)
             d_factor = float(depth_factor_val)
             d_bias = float(depth_bias_val)
+            m_offset = float(request.json.get('metrology_offset_px', 0.0))
             
-            # 1. Update Analyzer (Hardware & Distance)
+            #1. Actualizar analizador (Hardware y Distancia)
             max_z = chalk_mapper.config['control_params'].get('max_depth_limit_mm', 2337.0)
             analyzer.set_camera_params(distance_mm=dist_mm, focal_length_mm=f_len, sensor_height_mm=s_h, max_depth_limit_mm=max_z)
             analyzer.depth_bias_mm = d_bias
             analyzer.depth_factor = d_factor
-            analyzer.use_background_anchoring = data.get('use_bg_anchor', True)
-            analyzer.use_fixed_depth = data.get('use_fixed_depth', False) # Nuevo
+            analyzer.metrology_offset_px = m_offset
+            analyzer.use_fixed_depth = request.json.get('use_fixed_depth', False)
+            analyzer.use_background_anchoring = request.json.get('use_bg_anchor', False) #Nuevo
             
             mode_str = "FIXED" if analyzer.use_fixed_depth else ("AUTO-FONDO" if analyzer.use_background_anchoring else "RELATIVO MANUAL")
             print(f"Calibration Mode: {mode_str} | Distance: {dist_mm}mm")
             
-            # 2. Update Global Mapper Calibration (For this run)
+            #2. Actualizar calibración del mapeador global (Para esta ejecución)
             chalk_mapper.config['control_params']['depth_calibration_factor'] = d_factor
             chalk_mapper.config['control_params']['depth_bias_mm'] = d_bias
             
         except Exception as e:
             print(f"Error parseando parametros: {e}")
-        # ---------------------------------------
+        #---------------------------------------
         msg = ""
         off_switches = []
-        # ---------------------------------------
+        #---------------------------------------
 
-        # Lógica de Mapeo (Si estamos en modo tizas y no solo viendo profundidad)
+        #Lógica de Mapeo (Si se está en modo tizas y no solo viendo profundidad)
         off_switches = []
         if mode == 'tizas' and not view_depth:
-            # Procesamos la escena para obtener coordenadas y decisiones
-            # Simulamos el flujo de chalk_mapping.py pero con el frame actual
+            #Procesamiento de la escena para obtener coordenadas y decisiones
             h, w = frame.shape[:2]
-            reflections_data = [] # Initialize here
+            reflections_data = [] #Inicialización
             
-            # El analizador ya procesó (o procesará) el frame. 
-            # RoboflowAnalyzer inside chalk_mapper.analyzer will do it.
-            
-            # Re-producir la lógica de chalk_mapping sin re-analizar (optimizando)
+            #Ejecutar análisis en el frame actual
             res_img = analyzer.analyze(frame, task_type=task_type, view_depth=view_depth)
             
-            # Construir datos de tizas para el mapeo
+            #Construcción de datos de tizas para el mapeo
             chalks_data = []
             if hasattr(analyzer, 'detections') and analyzer.detections:
                 for i, det in enumerate(analyzer.detections):
@@ -180,45 +192,45 @@ def analyze():
                     chalks_data.append({
                         'id': i+1, 
                         'x_map': float(cx/w), 
-                        'z_mm': z_depth, # Requerido por la lógica de balanceo
+                        'z_mm': z_depth, #Requerido por la lógica de balanceo
                         'y_map': float(min(z_depth/2000.0, 1.0))
                     })
             
-            # Construir datos de reflejos (distancias entre tizas)
+            #Construcción de datos de reflejos (distancias entre tizas)
             reflections_data = []
             if hasattr(analyzer, 'distances'):
                 for idx1, idx2, dist_px, p1, p2 in analyzer.distances:
-                    dist_mm = float(analyzer.pixels_to_mm(dist_px, h))
+                    dist_mm = float(analyzer.get_mm_distance_for_pair(dist_px, idx1, idx2, frame.shape))
                     reflections_data.append({
                         'pair': (int(idx1), int(idx2)),
                         'dist_mm': dist_mm
                     })
 
-            # Determinar resistencias a apagar usando la lógica de balanceo y arribo
+            #Determinación de resistencias a apagar usando lógica de balanceo y arribo
             off_switches, status_msg, global_chalks = chalk_mapper.determine_switches_to_off(chalks_data, reflections_data, camera_id=camera_id)
             msg = status_msg
         else:
             res_img = analyzer.analyze(frame, task_type=task_type, view_depth=view_depth)
 
-        # Get result message override for resistances mode
+        #Obtención de mensaje de resultado para modo resistencias
         if mode == 'resistencias':
              states = [det.get('class', 'Unknown') for det in getattr(analyzer, 'detections', [])]
              on_count = sum(1 for s in states if "ON" in s.upper())
              off_count = sum(1 for s in states if "OFF" in s.upper())
              msg = f"Detectado: {len(states)} Resistencias. (ON: {on_count}, OFF: {off_count})"
-        # If msg is not already set (e.g. view_depth mode or other errors), set a default
+        #Si el mensaje no se ha establecido (ej. modo ver profundidad), se establece uno por defecto
         elif not msg:
              msg = "No se detectaron tizas."
              if getattr(analyzer, 'distances', None):
                  dist_px = analyzer.distances[0][2]
-                 dist_mm_res = analyzer.pixels_to_mm(dist_px, frame.shape[0])
+                 dist_mm_res = analyzer.pixels_to_mm(dist_px, frame.shape)
                  msg = f"Tiza detectada a {dist_mm_res:.1f} mm."
 
-        # Encode result back to Base64
+        #Decodificación de resultado a Base64
         _, buffer = cv2.imencode('.jpg', res_img)
         result_b64 = base64.b64encode(buffer).decode('utf-8')
         
-        # Also get Depth Map if available
+        #Obtención de mapa de profundidad si está disponible
         depth_b64 = None
         if analyzer.midas is not None:
              depth_img = analyzer.get_depth_map_image(target_shape=frame.shape)
@@ -246,9 +258,7 @@ def analyze():
         return jsonify({'success': False, 'error': str(e)})
 
 if __name__ == '__main__':
-    # Host 0.0.0.0 is crucial for mobile access from same LAN
-    # Port 5500 to differentiate from main web app
-    # ssl_context='adhoc' enables HTTPS (required for camera access on mobile)
+    #Ejecución en 0.0.0.0:5500 con HTTPS para acceso LAN móvil
     print("Starting Mobile API at https://0.0.0.0:5500")
     print("IMPORTANTE: Acepta la advertencia de seguridad en el navegador de tu celular (Certificado Autofirmado).")
     app.run(host='0.0.0.0', port=5500, debug=True, ssl_context='adhoc')

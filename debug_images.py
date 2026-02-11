@@ -1,3 +1,16 @@
+"""
+Script de Depuración de Imágenes:
+Este script se utiliza para probar y visualizar paso a paso el proceso de detección en imágenes locales.
+
+Funcionalidad:
+1. Carga imágenes desde 'data_loader/img'.
+2. Aplica el ContourAnalyzer (método tradicional).
+3. Guarda cada etapa del proceso en 'debug_output':
+   - Máscara original (detección de color).
+   - Máscara procesada (limpieza de ruido morfológica).
+   - Resultado final con contornos y distancias dibujadas.
+Útil para ajustar umbrales de color y filtrar falsos positivos.
+"""
 import cv2
 import os
 import numpy as np
