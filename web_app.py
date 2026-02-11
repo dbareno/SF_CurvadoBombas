@@ -1,3 +1,13 @@
+"""
+Aplicación Web Principal (Escritorio):
+Servidor Flask diseñado para ejecutarse en una PC de escritorio/servidor.
+Provee una interfaz web completa para monitorear el video en vivo y procesar archivos de video grabados.
+
+Rutas Clave:
+- /live_feed: Streaming MJPEG continuo de la cámara procesada.
+- /upload: Permite subir videos grabados para analiziarlos offline.
+- Integración: Usa 'camera_connector' para obtener video y 'analyzer' para procesarlo antes de enviarlo al navegador.
+"""
 import os
 import cv2
 import time
@@ -11,13 +21,13 @@ from data_loader.config import Config
 app = Flask(__name__)
 app.config['UPLOAD_FOLDER'] = 'uploads'
 app.config['PROCESSED_FOLDER'] = 'processed'
-app.config['MAX_CONTENT_LENGTH'] = 100 * 1024 * 1024  # 100MB max size
+app.config['MAX_CONTENT_LENGTH'] = 100 * 1024 * 1024  #Tamaño máximo de 100MB
 
-# Ensure directories exist
+#Asegurar que los directorios existan
 os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
 os.makedirs(app.config['PROCESSED_FOLDER'], exist_ok=True)
 
-# Initialize Analyzer (Traditional CV)
+#Inicializar Analizador (CV Tradicional)
 try:
     print("Initializing Contour Analyzer...")
     analyzer = ContourAnalyzer()
@@ -31,12 +41,12 @@ def index():
 
 @app.route('/live_feed')
 def live_feed():
-    """Video streaming route for RPi camera."""
+    """Ruta de streaming de video para la cámara RPi."""
     return Response(generate_frames(), mimetype='multipart/x-mixed-replace; boundary=frame')
 
 def generate_frames():
-    """Generator function for streaming processed video frames."""
-    # Connect to camera with specific IP
+    """Función generadora para transmitir frames de video procesados."""
+    #Conexión a la cámara con IP específica
     camera = get_rpi_stream_connection("172.16.51.73")
     if not camera:
         print("Could not connect to RPi Camera")
@@ -48,10 +58,10 @@ def generate_frames():
             print("Lost connection to camera frame")
             break
             
-        # Process frame
+        #Procesamiento de frame
         if analyzer:
             try:
-                # We replicate the processing steps to get visual feedback
+                #Replicación de pasos de procesamiento para retroalimentación visual
                 combined_mask = analyzer.create_combined_mask(frame)
                 processed_mask = analyzer.process_mask(combined_mask)
                 analyzer.find_contours(processed_mask)
@@ -63,7 +73,7 @@ def generate_frames():
         else:
             final_frame = frame
 
-        # Encode frame
+        #Codificación de frame
         ret, buffer = cv2.imencode('.jpg', final_frame)
         if not ret:
             continue
@@ -89,7 +99,7 @@ def upload_video():
         upload_path = os.path.join(app.config['UPLOAD_FOLDER'], filename)
         file.save(upload_path)
         
-        # Process video
+        #Procesamiento de video
         processed_filename = f"processed_{filename}"
         processed_path = os.path.join(app.config['PROCESSED_FOLDER'], processed_filename)
         
@@ -125,8 +135,7 @@ def process_video_file(input_path, output_path):
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     fps = cap.get(cv2.CAP_PROP_FPS)
     
-    # Define codec and create VideoWriter
-    # mp4v is widely supported for .mp4 containers
+    #Definición de códec y creación de VideoWriter
     fourcc = cv2.VideoWriter_fourcc(*'mp4v') 
     out = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
     
@@ -139,12 +148,12 @@ def process_video_file(input_path, output_path):
         if not ret:
             break
             
-        # Analyze frame
+        #Análisis de frame
         combined_mask = analyzer.create_combined_mask(frame)
         processed_mask = analyzer.process_mask(combined_mask)
         analyzer.find_contours(processed_mask)
         
-        # Draw results (reuse logic somewhat, or keep simple)
+        #Dibujo de resultados
         if len(analyzer.contours) >= 2:
             analyzer.calculate_distances()
             final_frame = analyzer.draw_results(frame)

@@ -1,3 +1,14 @@
+"""
+Script de Validación de Switches (Batch):
+Procesa un lote de imágenes estáticas para validar la lógica de detección de interruptores.
+
+Funcionalidad:
+1. Carga todas las imágenes de 'data_loader/img'.
+2. Detecta el estado de todos los switches en cada imagen.
+3. Genera un reporte CSV ('switch_data.csv') con el estado de cada interruptor por imagen.
+4. Guarda las imágenes procesadas visualmente en 'results_switches'.
+Se usa para generar datasets de prueba y verificar la precisión del algoritmo masivamente.
+"""
 import os
 import sys
 import cv2

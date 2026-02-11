@@ -1,3 +1,15 @@
+"""
+Script de Prueba de Integración (Cámara + Switches):
+Prueba "Todo en Uno" para el sistema del panel de control.
+
+Funcionalidad:
+1. Conecta a la cámara del panel (IP específica).
+2. Captura video en tiempo real.
+3. Ejecuta el 'SwitchStateAnalyzer' en cada frame.
+4. Calcula y muestra los FPS (cuadros por segundo) para medir rendimiento.
+5. Dibuja los recuadros de estado (ON/OFF) sobre el video en vivo.
+Ideal para validar la detección en el entorno real antes de desplegar.
+"""
 import cv2
 import sys
 import os

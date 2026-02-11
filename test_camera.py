@@ -1,3 +1,13 @@
+"""
+Script de Prueba de Cámara (Solo Video):
+Valida la conexión con la cámara Raspberry Pi y la calidad del stream de video.
+
+Funcionalidad:
+1. Conecta a la IP de la cámara usando 'camera_connector'.
+2. Muestra el video en tiempo real en una ventana.
+3. Graba el video recibido en la carpeta 'saved_video' con marca de tiempo.
+Sirve para verificar encuadre, enfoque y estabilidad de la red sin ejecutar ningún análisis pesado.
+"""
 import cv2
 import os
 import datetime
