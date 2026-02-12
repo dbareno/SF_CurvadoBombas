@@ -3,13 +3,15 @@ Sistema de Mapeo y Lógica de Control:
 Este es el archivo de toma de decisiones. Convierte coordenadas visuales en acciones físicas (apagar resistencias).
 
 Lógica Principal:
-1. map_to_global: Convierte coordenadas locales (de una cámara específica) a un sistema de coordenadas global del horno (0.0 a 1.0). Permite usar múltiples cámaras y fusionar sus datos.
-2. determine_switches_to_off:
-   - Verifica si las piezas "llegaron" (si la distancia entre tiza y reflejo es < umbral).
-   - Balanceo: Compara cómo avanza la curva en el frente vs el fondo. Si el frente baja más rápido que el fondo, sugiere apagar resistencias del frente para equilibrar.
+1. map_to_global: Convierte coordenadas locales (de una cámara específica) a un sistema de coordenadas global del horno.
+2. determine_switches_to_off (por zona, no global):
+   - Clasifica cada tiza en 3 estados: LLEGÓ (< final_threshold), ACERCÁNDOSE (< approach_threshold), LEJOS.
+   - CASO 1: Todas llegaron en una zona → apagar TODA la zona (FRENTE + TECHO + FONDO).
+   - CASO 2: Algunas llegaron/acercándose, otras lejos → mantener TECHO encendido, apagar FRENTE o FONDO
+     de la tiza rápida para frenarla y que las demás la alcancen.
+   - CASO 3: Ninguna llegó pero hay desbalance → apagar solo FRENTE o FONDO del lado más rápido.
 3. Carga y gestiona la configuración del horno (oven_config.json) para saber dónde está cada resistencia.
 """
-import cv2
 import numpy as np
 import os
 import sys
@@ -20,7 +22,6 @@ import matplotlib.pyplot as plt
 sys.path.append(os.getcwd())
 
 from src.functions.analyzer import RoboflowAnalyzer, ContourAnalyzer
-from src.functions.depth_estimator import MidasDepthEstimator
 
 class ChalkMappingSystem:
     def __init__(self, method='roboflow', api_key=None, config_path='oven_config.json'):
@@ -125,103 +126,173 @@ class ChalkMappingSystem:
         
         return x_global, z_global
 
+    def _get_chalk_ref_dist(self, chalk, chalks_list, reflections):
+        """Obtiene la menor distancia de reflejo asociada a una tiza."""
+        dists = []
+        for ref in reflections:
+            pair_ids = [chalks_list[ref['pair'][0]]['id'], chalks_list[ref['pair'][1]]['id']]
+            if chalk['id'] in pair_ids:
+                dists.append(ref['dist_mm'])
+        return min(dists) if dists else None
+
+    def _classify_resistor_type(self, resistor):
+        """Clasifica una resistencia como FRENTE, TECHO, o FONDO basándose en su ID."""
+        rid = resistor['id'].upper()
+        if 'FRENTE' in rid:
+            return 'FRENTE'
+        elif 'FONDO' in rid:
+            return 'FONDO'
+        elif 'TECHO' in rid:
+            return 'TECHO'
+        return 'UNKNOWN'
+
+    def _get_zone_name(self, z_range):
+        """Obtiene el nombre legible de la zona (IZQ, CEN, DER)."""
+        for r in self.config['resistors']:
+            if r['x_range'] == z_range:
+                return r['id'].split('_')[0]
+        return "Zona"
+
+    def _get_unique_zones(self):
+        """Obtiene las zonas X únicas de las resistencias."""
+        zones = []
+        for r in self.config['resistors']:
+            if r['x_range'] not in zones:
+                zones.append(r['x_range'])
+        return zones
+
     def determine_switches_to_off(self, chalks, reflections, camera_id="CAM_PILOTO"):
         """
-        Lógica de Balanceo Local por Zona:
-        - Agrupa tizas por zona X (Izq, Cen, Der).
-        - Balancea Frente vs Fondo independientemente en cada zona.
+        Lógica de Control por Zona con 3 niveles de proximidad:
+        Cada tiza se clasifica como LLEGÓ, ACERCÁNDOSE, o LEJOS.
+
+        Reglas por zona:
+        1. TODAS llegaron -> Apagar TODA la zona (FRENTE + TECHO + FONDO).
+        2. ALGUNAS llegaron/acercándose, OTRAS lejos -> Mantener TECHO encendido.
+           Apagar solo FRENTE o FONDO según dónde está la tiza rápida, para frenarla.
+        3. NINGUNA llegó pero hay desbalance -> Apagar FRENTE o FONDO del lado que baja más rápido.
         """
         off_list = set()
         params = self.config['control_params']
-        
-        #1. Mapear tizas al espacio global
-        global_chalks = []
-        for c in chalks:
-            gx, gz = self.map_to_global(camera_id, c['x_map'], c['z_mm'])
-            global_chalks.append({**c, 'gx': gx, 'gz': gz})
+        final_thresh = params['final_threshold_mm']
+        approach_thresh = params.get('approach_threshold_mm', final_thresh * 3)
+        balance_tol = params['balance_tolerance_mm']
 
-        #Ayuda para estados
+        #Ayuda para estados de resistencias
         def get_res_state(off_set):
             res = []
             for r in self.config['resistors']:
-                state = "Apagado" if r['name'] in off_set else "Encendido"
+                state = "OFF" if r['name'] in off_set else "ON"
                 res.append(f"{r['id']}: {state}")
             return " | ".join(res)
+
+        #1. Mapear tizas al espacio global y obtener distancia de reflejo
+        global_chalks = []
+        for c in chalks:
+            gx, gz = self.map_to_global(camera_id, c['x_map'], c['z_mm'])
+            ref_dist = self._get_chalk_ref_dist(c, chalks, reflections)
+            global_chalks.append({**c, 'gx': gx, 'gz': gz, 'ref_dist': ref_dist})
 
         if not global_chalks:
             return [], "Esperando tizas...\n" + get_res_state(off_list), []
 
-        #2. Verificar Condición de Arribo Global (Si todas las tizas detectadas llegaron)
-        all_arrived = True
-        relevant_dists = []
-        for c in global_chalks:
-            #Encontrar el reflejo de esta tiza (distancia más pequeña entre sus pares)
-            dists = [ref['dist_mm'] for ref in reflections if c['id'] in [chalks[ref['pair'][0]]['id'], chalks[ref['pair'][1]]['id']]]
-            if dists:
-                min_d = min(dists)
-                relevant_dists.append(min_d)
-                if min_d > params['final_threshold_mm']:
-                    all_arrived = False
-            else:
-                all_arrived = False #Falta información de alguna tiza
-
-        if global_chalks and relevant_dists and all_arrived:
-            off_list.update([r['name'] for r in self.config['resistors']])
-            return sorted(list(off_list)), ">>> ARRIBO: Proceso Finalizado.\n" + get_res_state(off_list), global_chalks
-
-        #3. LÓGICA DE BALANCEO POR ZONA
-        #Identificar zonas X únicas de las resistencias
-        zones_x = []
-        for r in self.config['resistors']:
-            if r['x_range'] not in zones_x:
-                zones_x.append(r['x_range'])
-
+        #2. Procesamiento POR ZONA
+        zones_x = self._get_unique_zones()
         status_reports = []
-        
+
         for z_range in zones_x:
+            zone_name = self._get_zone_name(z_range)
+
             #Tizas en esta zona
             zone_chalks = [c for c in global_chalks if z_range[0] <= c['gx'] <= z_range[1]]
-            
-            if len(zone_chalks) < 2:
-                continue #No hay suficiente info para balancear esta zona
-            
-            #Ordenar por profundidad (gz) para identificar Frente y Fondo
-            sorted_by_gz = sorted(zone_chalks, key=lambda c: c['gz'])
-            frente_c = sorted_by_gz[0]
-            fondo_c = sorted_by_gz[-1]
-            
-            #Obtener distancias de reflejos
-            df = None
-            db = None
-            for ref in reflections:
-                pair_ids = [chalks[ref['pair'][0]]['id'], chalks[ref['pair'][1]]['id']]
-                if frente_c['id'] in pair_ids: df = ref['dist_mm']
-                if fondo_c['id'] in pair_ids: db = ref['dist_mm']
-            
-            if df is not None and db is not None:
-                diff = df - db
-                zone_name = "Zona"
-                #Intentar deducir nombre de zona (Izq, Cen, Der) del ID de la primera resistencia que coincide
+            if not zone_chalks:
+                continue
+
+            #Clasificar cada tiza por proximidad
+            arrived = []    #ref_dist <= final_threshold
+            approaching = [] #ref_dist <= approach_threshold
+            far = []         #ref_dist > approach_threshold o sin dato
+
+            for c in zone_chalks:
+                if c['ref_dist'] is not None:
+                    if c['ref_dist'] <= final_thresh:
+                        arrived.append(c)
+                    elif c['ref_dist'] <= approach_thresh:
+                        approaching.append(c)
+                    else:
+                        far.append(c)
+                else:
+                    far.append(c) #Sin reflejo = se considera lejos
+
+            #--- CASO 1: TODAS las tizas de esta zona llegaron ---
+            if arrived and not approaching and not far:
+                status_reports.append(f"{zone_name}: ARRIBO")
                 for r in self.config['resistors']:
                     if r['x_range'] == z_range:
-                        zone_name = r['id'].split('_')[0]
-                        break
+                        off_list.add(r['name'])
+                continue
+
+            #--- CASO 2: ALGUNAS ya llegaron o están cerca, otras aún faltan ---
+            # Si hay tizas en 'arrived' o 'approaching' y hay otras que están más atrás,
+            # frenamos las que van adelante apagando su Frente/Fondo, pero manteniendo Techo.
+            pending_chalks = approaching + far
+            
+            # Si alguna ya llegó (arrived) o si hay una combinación de adelantadas (approaching) vs rezagadas (far)
+            if arrived or (approaching and far):
+                current_fast_chalks = arrived + approaching
+                status_msg_parts = []
                 
-                if abs(diff) > params['balance_tolerance_mm']:
-                    if df < db:
-                        status_reports.append(f"{zone_name}: Ajuste F")
-                        #Apagar resistencias FRENTE y TECHO de esta zona
-                        for r in self.config['resistors']:
-                            if r['x_range'] == z_range and r['z_range'][1] < 0.6: #Es frente o techo
-                                off_list.add(r['name'])
+                for fast_c in current_fast_chalks:
+                    # Determinar si la tiza rápida está en el FRENTE o FONDO del horno
+                    max_z = params.get('max_depth_limit_mm', 2337.0)
+                    midpoint_z = max_z / 2.0
+                    is_front = fast_c['z_mm'] < midpoint_z
+
+                    rtype_to_off = 'FRENTE' if is_front else 'FONDO'
+                    for r in self.config['resistors']:
+                        if r['x_range'] == z_range and self._classify_resistor_type(r) == rtype_to_off:
+                            off_list.add(r['name'])
+                    
+                    if fast_c in arrived:
+                        status_msg_parts.append(f"{'F' if is_front else 'B'} LISTO")
                     else:
-                        status_reports.append(f"{zone_name}: Ajuste B")
-                        #Apagar resistencias FONDO de esta zona
-                        for r in self.config['resistors']:
-                            if r['x_range'] == z_range and r['z_range'][0] > 0.4: #Es fondo
-                                off_list.add(r['name'])
+                        status_msg_parts.append(f"FRENANDO {'F' if is_front else 'B'}")
+
+                status_reports.append(f"{zone_name}: " + "/".join(set(status_msg_parts)))
+                continue
+
+            #--- CASO 3: NINGUNA llegó -> Balanceo estándar (desbalance front vs back) ---
+            if len(zone_chalks) >= 2:
+                sorted_by_gz = sorted(zone_chalks, key=lambda c: c['gz'])
+                frente_c = sorted_by_gz[0]
+                fondo_c = sorted_by_gz[-1]
+
+                df = frente_c.get('ref_dist')
+                db = fondo_c.get('ref_dist')
+
+                if df is not None and db is not None:
+                    diff = df - db
+
+                    if abs(diff) > balance_tol:
+                        if df < db:
+                            #Frente baja más rápido -> apagar FRENTE (mantener TECHO y FONDO)
+                            for r in self.config['resistors']:
+                                if r['x_range'] == z_range and self._classify_resistor_type(r) == 'FRENTE':
+                                    off_list.add(r['name'])
+                            status_reports.append(f"{zone_name}: Ajuste F")
+                        else:
+                            #Fondo baja más rápido -> apagar FONDO (mantener TECHO y FRENTE)
+                            for r in self.config['resistors']:
+                                if r['x_range'] == z_range and self._classify_resistor_type(r) == 'FONDO':
+                                    off_list.add(r['name'])
+                            status_reports.append(f"{zone_name}: Ajuste B")
+                    else:
+                        status_reports.append(f"{zone_name}: OK")
                 else:
-                    status_reports.append(f"{zone_name}: OK")
+                    status_reports.append(f"{zone_name}: SIN DATO")
+            else:
+                #Solo 1 tiza en esta zona, monitorear
+                status_reports.append(f"{zone_name}: 1 TIZA")
 
         final_msg = " | ".join(status_reports) if status_reports else "Monitoreando..."
         return sorted(list(off_list)), f"{final_msg}\n{get_res_state(off_list)}", global_chalks
