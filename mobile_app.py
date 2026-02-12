@@ -14,6 +14,8 @@ Lógica de Flujo:
 """
 import base64
 import cv2
+import datetime
+import json
 import numpy as np
 import os
 from flask import Flask, render_template, request, jsonify
@@ -65,7 +67,6 @@ def save_config():
         if not data or 'control_params' not in data:
             return jsonify({'success': False, 'error': 'No control_params provided'})
             
-        import json
         chalk_mapper.config['control_params'].update(data['control_params'])
         
         with open('oven_config.json', 'w', encoding='utf-8') as f:
@@ -120,7 +121,6 @@ def analyze():
 
         #LOGGING: Guardar captura para dataset o depuración
         try:
-            import datetime
             timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
             log_path = os.path.join(os.getcwd(), "logs", "captures")
             os.makedirs(log_path, exist_ok=True)
@@ -145,7 +145,7 @@ def analyze():
             s_h = float(sensor_h_val)
             d_factor = float(depth_factor_val)
             d_bias = float(depth_bias_val)
-            m_offset = float(request.json.get('metrology_offset_px', 0.0))
+            m_offset = float(data.get('metrology_offset_px', 0.0))
             
             #1. Actualizar analizador (Hardware y Distancia)
             max_z = chalk_mapper.config['control_params'].get('max_depth_limit_mm', 2337.0)
@@ -153,8 +153,8 @@ def analyze():
             analyzer.depth_bias_mm = d_bias
             analyzer.depth_factor = d_factor
             analyzer.metrology_offset_px = m_offset
-            analyzer.use_fixed_depth = request.json.get('use_fixed_depth', False)
-            analyzer.use_background_anchoring = request.json.get('use_bg_anchor', False) #Nuevo
+            analyzer.use_fixed_depth = data.get('use_fixed_depth', False)
+            analyzer.use_background_anchoring = data.get('use_bg_anchor', False)
             
             mode_str = "FIXED" if analyzer.use_fixed_depth else ("AUTO-FONDO" if analyzer.use_background_anchoring else "RELATIVO MANUAL")
             print(f"Calibration Mode: {mode_str} | Distance: {dist_mm}mm")
@@ -165,12 +165,9 @@ def analyze():
             
         except Exception as e:
             print(f"Error parseando parametros: {e}")
-        #---------------------------------------
-        msg = ""
-        off_switches = []
-        #---------------------------------------
 
         #Lógica de Mapeo (Si se está en modo tizas y no solo viendo profundidad)
+        msg = ""
         off_switches = []
         if mode == 'tizas' and not view_depth:
             #Procesamiento de la escena para obtener coordenadas y decisiones
