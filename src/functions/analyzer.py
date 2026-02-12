@@ -49,6 +49,18 @@ class BaseAnalyzer:
         self.midas = None
         self.midas_depth_map = None 
         self.metrology_offset_px = 0.0 #Compensación de margen IA (offset de calibración)
+        self.cam_distance_mm = 1000.0
+        self.cam_focal_length_mm = 4.3
+        self.cam_sensor_height_mm = 4.5
+        self.max_depth_limit_mm = 2337.0
+
+    def _get_contour_center(self, contour):
+        """Obtiene el centro (cx, cy) de un contorno usando momentos."""
+        M = cv2.moments(contour)
+        if M["m00"] != 0:
+            return int(M["m10"] / M["m00"]), int(M["m01"] / M["m00"])
+        x, y, w, h = cv2.boundingRect(contour)
+        return x + w // 2, y + h // 2
     def initialize_midas(self, model_type="MiDaS_small"):
         if MidasDepthEstimator:
             try:
@@ -73,9 +85,8 @@ class BaseAnalyzer:
         """
         Calcular mm usando parámetros de cámara configurados o anulación de profundidad MiDaS.
         """
-        image_height = image_shape[0]
         #Metodo 1: Escala de Referencia (Ancho Local)
-        if not getattr(self, 'use_fixed_depth', False) and self.known_width_mm and self.known_width_mm > 0:
+        if not self.use_fixed_depth and self.known_width_mm and self.known_width_mm > 0:
             if idx1 < len(self.contours) and idx2 < len(self.contours):
                  _, _, w1, _ = cv2.boundingRect(self.contours[idx1])
                  _, _, w2, _ = cv2.boundingRect(self.contours[idx2])
@@ -84,16 +95,13 @@ class BaseAnalyzer:
                      return dist_px * (self.known_width_mm / avg_px)
 
         #Metodo 2: Profundidad Local MiDaS (Metrología con IA)
-        base_dist = getattr(self, 'cam_distance_mm', None)
-        if not getattr(self, 'use_fixed_depth', False) and self.midas_depth_map is not None and base_dist:
+        if not self.use_fixed_depth and self.midas_depth_map is not None and self.cam_distance_mm > 0:
             h_map, w_map = self.midas_depth_map.shape
             
-            #Obtener centros de los dos objetos
+            #Obtener centros de los dos objetos usando helper
             pts = []
             for idx in [idx1, idx2]:
-                M = cv2.moments(self.contours[idx])
-                cx = int(M["m10"] / M["m00"]) if M["m00"] != 0 else 0
-                cy = int(M["m01"] / M["m00"]) if M["m00"] != 0 else 0
+                cx, cy = self._get_contour_center(self.contours[idx])
                 pts.append((max(0, min(w_map-1, cx)), max(0, min(h_map-1, cy))))
             
             #Valor de profundidad promedio en el mapa MiDaS para este par
@@ -101,17 +109,16 @@ class BaseAnalyzer:
             val2 = self.midas_depth_map[pts[1][1], pts[1][0]]
             avg_local_val = (val1 + val2) / 2.0
             
-            #Referencia al centro (donde se asume que base_dist es correcto)
+            #Referencia al centro (donde se asume que cam_distance_mm es correcto)
             center_val = self.midas_depth_map[h_map//2, w_map//2]
             
             if avg_local_val > 0 and center_val > 0:
-                local_dist = base_dist * (center_val / avg_local_val)
+                local_dist = self.cam_distance_mm * (center_val / avg_local_val)
                 return self.pixels_to_mm(dist_px, image_shape, distance_mm_override=local_dist)
 
         #Metodo 3: Pinhole Global
         #Aplicar la compensación de pixeles antes de convertir a mm
-        #(Si el hueco se ve más pequeño, se suman pixeles de compensación)
-        adjusted_dist_px = max(0, dist_px + getattr(self, 'metrology_offset_px', 0.0))
+        adjusted_dist_px = max(0, dist_px + self.metrology_offset_px)
         return self.pixels_to_mm(adjusted_dist_px, image_shape)
 
     def draw_results(self, image: np.ndarray, draw_classes: bool = False) -> np.ndarray:
@@ -162,10 +169,7 @@ class BaseAnalyzer:
         dist, p1, p2 = geom.calculate_vertical_distance(top, bottom, overlap_metrics)
         return (i, j, dist, p1, p2)
 
-    def normalize_contours_and_classes(self, image_shape):
-        """Ayuda para asegurar que self.contours y self.classes estén poblados después del análisis especializado."""
-        #Para lógica legada en calculate_distances que depende de self.contours
-        pass
+
 
     def calculate_distances(self):
         self.distances = []
@@ -234,11 +238,11 @@ class BaseAnalyzer:
         2. Autocalibración: Usa un ancho físico conocido de objetos para calibrar el mapa de profundidad.
         3. Anclaje de Fondo: Usa el mapa de profundidad anclado a la distancia global de la cámara.
         """
-        if not self.contours or not hasattr(self, 'detections'):
+        if not self.contours or not self.detections:
             return
 
         #1. Inicializar Baseline Z
-        base_z = getattr(self, 'cam_distance_mm', 1000.0)
+        base_z = self.cam_distance_mm
         
         #Determinar Constante de Calibración si se usa Mapa de Profundidad con IA
         avg_const = None
@@ -256,9 +260,7 @@ class BaseAnalyzer:
                         if w <= 0: continue
                         
                         dist_mm_width = (self.known_width_mm * f_px) / w
-                        M = cv2.moments(cnt)
-                        cx = int(M["m10"] / M["m00"]) if M["m00"] != 0 else 0
-                        cy = int(M["m01"] / M["m00"]) if M["m00"] != 0 else 0
+                        cx, cy = self._get_contour_center(cnt)
                         cx, cy = max(0, min(w_map-1, cx)), max(0, min(h_map-1, cy))
                         
                         d_val = self.midas_depth_map[cy, cx]
@@ -267,13 +269,13 @@ class BaseAnalyzer:
                     
                     if consts:
                         avg_const = np.median(consts)
-                        #Actualizar también la distancia global de la cámara para que coincida con el "centro" de esta calibración
+                        #Actualizar distancia global para que coincida con el "centro" de esta calibración
                         center_val = self.midas_depth_map[h_map//2, w_map//2]
                         if center_val > 0:
                             self.cam_distance_mm = avg_const / center_val
                             base_z = self.cam_distance_mm
 
-            elif getattr(self, 'use_background_anchoring', False):
+            elif self.use_background_anchoring:
                 #Modo: Anclaje de Fondo (Distancia Global -> Constante)
                 center_val = self.midas_depth_map[h_map//2, w_map//2]
                 if center_val > 0:
@@ -286,13 +288,11 @@ class BaseAnalyzer:
             
             final_z = base_z
             
-            if getattr(self, 'use_fixed_depth', False):
+            if self.use_fixed_depth:
                 final_z = base_z
             elif avg_const is not None and self.midas_depth_map is not None:
                 #Uso de valor de mapa de profundidad local
-                M = cv2.moments(cnt)
-                cx = int(M["m10"] / M["m00"]) if M["m00"] != 0 else 0
-                cy = int(M["m01"] / M["m00"]) if M["m00"] != 0 else 0
+                cx, cy = self._get_contour_center(cnt)
                 cx, cy = max(0, min(w_map-1, cx)), max(0, min(h_map-1, cy))
                 
                 local_val = self.midas_depth_map[cy, cx]
@@ -300,40 +300,32 @@ class BaseAnalyzer:
                     final_z = avg_const / local_val
             
             #Aplicar Factores de Calibración Global (Bias y Factor)
-            final_z = (final_z * getattr(self, 'depth_factor', 1.0)) + getattr(self, 'depth_bias_mm', 0.0)
+            final_z = (final_z * self.depth_factor) + self.depth_bias_mm
             det['z_depth'] = final_z
 
-        status_msg = f"Depth Applied: Mode={'FIXED' if getattr(self, 'use_fixed_depth', False) else ('AUTO' if avg_const else 'MANUAL')}"
         if avg_const: 
-            print(f"Auto-Calibration: Calculated Avg_Const={avg_const:.2f} using {len(self.contours)} objects.")
-        elif getattr(self, 'use_fixed_depth', False):
-             pass
-        else:
-            print(f"Manual/Fixed Depth applied: {base_z:.1f}mm")
+            print(f"Auto-Calibration: Avg_Const={avg_const:.2f} ({len(self.contours)} objetos).")
+        elif not self.use_fixed_depth:
+            print(f"Manual Depth: {base_z:.1f}mm")
 
     def get_depth_map_image(self, target_shape=None):
         return viz.visualize_depth_map(self.midas_depth_map, target_shape)
 
     def pixels_to_mm(self, pixels: float, image_shape: Tuple[int, int, int], distance_mm_override: float = None) -> float:
         #1. Obtener distancia base
-        dist = distance_mm_override if distance_mm_override is not None else getattr(self, 'cam_distance_mm', 1000.0)
+        dist = distance_mm_override if distance_mm_override is not None else self.cam_distance_mm
         
-        #2. Aplicar Factores de Calibración
+        #2. Aplicar Factores de Calibración solo si no hay override
         if distance_mm_override is None:
-            factor = getattr(self, 'depth_factor', 1.0)
-            bias = getattr(self, 'depth_bias_mm', 0.0)
-            calibrated_dist = (dist * factor) + bias
+            calibrated_dist = (dist * self.depth_factor) + self.depth_bias_mm
         else:
             calibrated_dist = dist
         
         #3. Metrología Pinhole Standard
-        f_mm = getattr(self, 'cam_focal_length_mm', 4.3)
-        s_h = getattr(self, 'cam_sensor_height_mm', 4.5)
-        
-        #IMPORTANTE: El sensor_height_mm (4.5) siempre se asocia al lado CORTO del sensor/imagen
+        #IMPORTANTE: sensor_height_mm siempre se asocia al lado CORTO del sensor/imagen
         h_px = min(image_shape[0], image_shape[1]) 
         
-        return geom.pixels_to_mm_pinhole(pixels, h_px, calibrated_dist, f_mm, s_h)
+        return geom.pixels_to_mm_pinhole(pixels, h_px, calibrated_dist, self.cam_focal_length_mm, self.cam_sensor_height_mm)
 
 class RoboflowAnalyzer(BaseAnalyzer):
     def __init__(self, api_key: str, model_id: str):
