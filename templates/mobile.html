@@ -221,6 +221,20 @@
             margin-bottom: 10px;
             display: block;
         }
+
+        @keyframes pulse {
+            0% {
+                opacity: 0.6;
+            }
+
+            50% {
+                opacity: 1;
+            }
+
+            100% {
+                opacity: 0.6;
+            }
+        }
     </style>
 </head>
 
@@ -305,9 +319,19 @@
                 <span>Simular Cámara:</span>
                 <select id="cameraSelect"
                     style="width: 120px; padding: 5px; background: #333; color: #fff; border: 1px solid #555; border-radius: 5px;">
-                    <option value="CAM_IZQ">Cámara Izq (Entrada)</option>
-                    <option value="CAM_DER">Cámara Der (Salida)</option>
+                    <option value="CAM_IZQ">Cámara Izq</option>
+                    <option value="CAM_CEN">Cámara Cen (3 Cam)</option>
+                    <option value="CAM_DER">Cámara Der</option>
                     <option value="CAM_PILOTO">Piloto (General)</option>
+                </select>
+            </label>
+            <label
+                style="display: flex; justify-content: space-between; align-items: center; color: #48dbfb; border-top: 1px solid #444; padding-top: 10px;">
+                <span>Modo de Instalación:</span>
+                <select id="camCountSelect" onchange="updateCamIdOptions()"
+                    style="width: 120px; padding: 5px; background: #00d2d3; color: #000; border: none; border-radius: 5px; font-weight: bold;">
+                    <option value="2">2 Cámaras</option>
+                    <option value="3">3 Cámaras</option>
                 </select>
             </label>
             <button onclick="saveCalibration()"
@@ -327,6 +351,18 @@
         <h3>Resultado:</h3>
         <img id="resultImg" alt="Processed Image">
         <div id="infoText" class="info">Esperando...</div>
+
+        <div id="setpointContainer"
+            style="margin: 10px 0; display: none; align-items: center; justify-content: center; gap: 10px;">
+            <div style="background: #333; padding: 10px 20px; border-radius: 8px; border: 2px solid #00d2d3;">
+                <span style="color: #888; font-size: 0.8em; display: block; text-transform: uppercase;">Setpoint</span>
+                <span id="setpointValue" style="color: #00d2d3; font-size: 1.5em; font-weight: bold;">600°C</span>
+            </div>
+            <div id="coolingBadge"
+                style="display: none; background: rgba(72, 219, 251, 0.2); padding: 10px 20px; border-radius: 8px; border: 2px solid #48dbfb; animation: pulse 2s infinite;">
+                <span style="color: #48dbfb; font-size: 1.2em; font-weight: bold;">❄ ENFRIAMIENTO</span>
+            </div>
+        </div>
 
         <div id="resistorStatusGrid" class="status-grid" style="display: none;">
             <!-- Dinámicamente generado -->
@@ -485,6 +521,21 @@
                         switchImage(); // Apply current toggle state
 
                         infoText.innerText = data.message.split('\n')[0];
+
+                        // Setpoint and Cooling Mode
+                        if (data.target_setpoint !== undefined) {
+                            document.getElementById('setpointContainer').style.display = 'flex';
+                            document.getElementById('setpointValue').innerText = data.target_setpoint + "°C";
+
+                            const coolingBadge = document.getElementById('coolingBadge');
+                            if (data.cooling_mode) {
+                                coolingBadge.style.display = 'block';
+                            } else {
+                                coolingBadge.style.display = 'none';
+                            }
+                        } else {
+                            document.getElementById('setpointContainer').style.display = 'none';
+                        }
 
                         // Parse status for the pretty cards (Dynamic)
                         if (data.message.includes('|')) {
@@ -739,6 +790,30 @@
             }
         }
 
+        function updateCamIdOptions() {
+            const count = document.getElementById('camCountSelect').value;
+            const select = document.getElementById('cameraSelect');
+            const currentVal = select.value;
+
+            select.innerHTML = '';
+            if (count === "2") {
+                select.innerHTML += '<option value="CAM_IZQ">Cámara Izq</option>';
+                select.innerHTML += '<option value="CAM_DER">Cámara Der</option>';
+            } else {
+                select.innerHTML += '<option value="CAM_IZQ">Cámara Izq</option>';
+                select.innerHTML += '<option value="CAM_CEN">Cámara Cen</option>';
+                select.innerHTML += '<option value="CAM_DER">Cámara Der</option>';
+            }
+            select.innerHTML += '<option value="CAM_PILOTO">Piloto (General)</option>';
+
+            // Intentar mantener selección previa o ir a general
+            if (select.querySelector(`option[value="${currentVal}"]`)) {
+                select.value = currentVal;
+            } else {
+                select.value = "CAM_PILOTO";
+            }
+        }
+
         // Fetch current config from server on load
         function loadCurrentConfig() {
             fetch('/get_config')
@@ -746,6 +821,10 @@
                 .then(data => {
                     if (data.control_params) {
                         const p = data.control_params;
+                        if (p.num_cameras) {
+                            document.getElementById('camCountSelect').value = p.num_cameras;
+                            updateCamIdOptions();
+                        }
                         if (p.focal_length_mm) document.getElementById('focalLen').value = p.focal_length_mm;
                         if (p.sensor_height_mm) document.getElementById('sensorH').value = p.sensor_height_mm;
                         if (p.depth_calibration_factor) document.getElementById('depthFactor').value = p.depth_calibration_factor;
@@ -783,7 +862,8 @@
                         depth_calibration_factor: depthFactor,
                         depth_bias_mm: depthBias,
                         metrology_offset_px: parseFloat(document.getElementById('mOffset').value),
-                        default_cam_distance_mm: dist_mm
+                        default_cam_distance_mm: dist_mm,
+                        num_cameras: parseInt(document.getElementById('camCountSelect').value)
                     }
                 })
             })
