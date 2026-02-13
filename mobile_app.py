@@ -172,42 +172,57 @@ def analyze():
         if mode == 'tizas' and not view_depth:
             #Procesamiento de la escena para obtener coordenadas y decisiones
             h, w = frame.shape[:2]
-            reflections_data = [] #Inicialización
             
             #Ejecutar análisis en el frame actual
             res_img = analyzer.analyze(frame, task_type=task_type, view_depth=view_depth)
             
-            #Construcción de datos de tizas para el mapeo
-            chalks_data = []
-            if hasattr(analyzer, 'detections') and analyzer.detections:
-                for i, det in enumerate(analyzer.detections):
-                    cnt = det.get('contour')
-                    M = cv2.moments(cnt)
-                    cx = int(M["m10"] / M["m00"]) if M["m00"] != 0 else 0
-                    cy = int(M["m01"] / M["m00"]) if M["m00"] != 0 else 0
-                    z_depth = float(det.get('z_depth', 0.0))
-                    chalks_data.append({
-                        'id': i+1, 
-                        'x_map': float(cx/w), 
-                        'z_mm': z_depth, #Requerido por la lógica de balanceo
-                        'y_map': float(min(z_depth/2000.0, 1.0))
-                    })
-            
-            #Construcción de datos de reflejos (distancias entre tizas)
-            reflections_data = []
-            if hasattr(analyzer, 'distances'):
-                for idx1, idx2, dist_px, p1, p2 in analyzer.distances:
-                    dist_mm = float(analyzer.get_mm_distance_for_pair(dist_px, idx1, idx2, frame.shape))
-                    reflections_data.append({
-                        'pair': (int(idx1), int(idx2)),
-                        'dist_mm': dist_mm
-                    })
-
-            #Determinación de resistencias a apagar usando lógica de balanceo y arribo
-            off_switches, status_msg, global_chalks = chalk_mapper.determine_switches_to_off(chalks_data, reflections_data, camera_id=camera_id)
-            msg = status_msg
+            if view_depth:
+                # Si estamos viendo profundidad, no ejecutamos lógica de switches para evitar errores de desempaquetado
+                off_switches = []
+                target_setpoint = 600
+                cooling_mode = False
+                global_chalks = []
+                reflections_data = []
+            else:
+                #Construcción de datos de tizas para el mapeo
+                chalks_data = []
+                if hasattr(analyzer, 'detections') and analyzer.detections:
+                    for i, det in enumerate(analyzer.detections):
+                        cnt = det.get('contour')
+                        if cnt is None: continue
+                        M = cv2.moments(cnt)
+                        cx = int(M["m10"] / M["m00"]) if M["m00"] != 0 else 0
+                        cy = int(M["m01"] / M["m00"]) if M["m00"] != 0 else 0
+                        z_depth = float(det.get('z_depth', 0.0))
+                        chalks_data.append({
+                            'id': i+1, 
+                            'x_map': float(cx/w), 
+                            'z_mm': z_depth, #Requerido por la lógica de balanceo
+                            'y_map': float(min(z_depth/2000.0, 1.0))
+                        })
+                
+                #Construcción de datos de reflejos (distancias entre tizas)
+                reflections_data = []
+                if hasattr(analyzer, 'distances'):
+                    for idx1, idx2, dist_px, p1, p2 in analyzer.distances:
+                        dist_mm = float(analyzer.get_mm_distance_for_pair(dist_px, idx1, idx2, frame.shape))
+                        reflections_data.append({
+                            'pair': (int(idx1), int(idx2)),
+                            'dist_mm': dist_mm
+                        })
+    
+                #Determinación de resistencias a apagar usando lógica de balanceo y arribo
+                off_switches, status_msg, global_chalks, extra_data = chalk_mapper.determine_switches_to_off(chalks_data, reflections_data, camera_id=camera_id)
+                msg = status_msg
+                target_setpoint = extra_data.get('target_setpoint', 600)
+                cooling_mode = extra_data.get('cooling_mode', False)
         else:
             res_img = analyzer.analyze(frame, task_type=task_type, view_depth=view_depth)
+            off_switches = []
+            target_setpoint = 600
+            cooling_mode = False
+            global_chalks = []
+
 
         #Obtención de mensaje de resultado para modo resistencias
         if mode == 'resistencias':
@@ -241,6 +256,8 @@ def analyze():
             'depth_image': f"data:image/jpeg;base64,{depth_b64}" if depth_b64 else None,
             'message': msg,
             'off_switches': off_switches,
+            'target_setpoint': target_setpoint,
+            'cooling_mode': cooling_mode,
             'detections': [d['class'] for d in getattr(analyzer, 'detections', [])],
             'reflections': reflections_data if 'reflections_data' in locals() else [],
             'global_chalks': global_chalks if 'global_chalks' in locals() else [],
