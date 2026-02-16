@@ -1,11 +1,11 @@
 # SF_CurvadoBombas
-Sistema inteligente de control para el proceso de curvado de bombas en hornos industriales. Utiliza visión artificial para monitorear el descenso de la pieza mediante tizas de referencia y balancear las resistencias automágicamente.
+Sistema inteligente de control para el proceso de curvado de bombas en hornos. Utiliza visión artificial para monitorear el descenso de la pieza mediante tizas de referencia (y su reflejo) para balancear las resistencias automáticamente.
 
 ## Características Principales
 - **Análisis Progresivo**: Detección de tizas de tiza mediante modelos de Roboflow o procesamiento de imagen tradicional.
-- **Estimación de Profundidad (3D)**: Integración con MiDaS para calcular la ubicación espacial de la pieza sin necesidad de cámaras estéreo.
+- **Estimación de Profundidad (3D)**: Integración con MiDaS para calcular la ubicación espacial de la pieza sin necesidad de cámaras con sensores de profundidad.
 - **Lógica de Balanceo del curvado**: 
-    - Compara el descenso entre las tizas del frente y el fondo de la pieza.
+    - Compara el descenso entre las tizas del de los laterales de la pieza para cargues de parabrisas unicos y a lo largo del horno.
     - Ajusta estados de resistencias (Encendido/Apagado) para asegurar un descenso al unísono de ambas tizas de los extremos.
     - Umbral de arribo configurable (por defecto 5.0mm) para finalización de proceso.
 - **Escalabilidad Multicámara**: Soporte para múltiples ventanas de visión proyectadas a un mapa global del horno.
@@ -22,7 +22,7 @@ El sistema opera en un ciclo de 4 etapas clave para asegurar un curvado perfecto
     - **Background Anchoring**: Anclaje del mapa de profundidad al centro de la imagen para correcciones automáticas de perspectiva.
 
 ### 2. Análisis de Reflejos 
-* **Triangulación**: El sistema empareja cada tiza con su reflejo en el molde.
+* **Triangulación**: El sistema empareja cada tiza con su reflejo en el vidrio.
 * **Metrología**: Calcula la distancia real en milímetros (mm) entre la pieza y el molde. Este dato es el indicador crítico de avance del curvado.
 
 ### 3. Mapeo y Segmentación 
@@ -30,8 +30,8 @@ El sistema opera en un ciclo de 4 etapas clave para asegurar un curvado perfecto
 * **Agrupamiento**: Las tizas se clasifican por su "resistencia de influencia" basándose en el archivo `oven_config.json`.
 
 ### 4. Lógica de Control y Balanceo 
-Para cada grupo (Independiente), el sistema toma decisiones quirúrgicas:
-* **Condición de Arribo**: Si todas las tizas del grupo están a ≤ 5mm, se apaga la zona completa.
+Para cada grupo (Independiente), el sistema toma decisiones de control:
+* **Condición de Arribo**: Si todas las tizas del grupo están a ≤ 5mm, se apaga la zona completa mientras se cambia el paso a enfriamiento para tener todas las resistencias activadas a un menor setpoint.
 * **Balanceo Local**: Compara el Frente vs el Fondo de cada grupo. Si un extremo baja más rápido, el sistema **sugiere apagar** la resistencia de esa zona específica para nivelar la pieza.
 * **Estado de Marcha**: Si están nivelados (tolerancia 2mm), mantiene todo el calor para un descenso uniforme.
 

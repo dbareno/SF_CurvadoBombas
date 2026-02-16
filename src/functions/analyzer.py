@@ -546,7 +546,7 @@ if __name__ == "__main__":
     
     MODEL_PATH = "rtdetr.pt" 
     ROBOFLOW_API_KEY = os.environ.get("ROBOFLOW_API_KEY", "YOUR_API_KEY") 
-    ROBOFLOW_MODEL_ID = "horno2/2"
+    ROBOFLOW_MODEL_ID = "horno2/6"
     #--------------
 
     BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
