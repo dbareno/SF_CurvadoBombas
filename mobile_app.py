@@ -26,7 +26,7 @@ app = Flask(__name__)
 
 #---CONFIG---
 ROBOFLOW_API_KEY = "DTjjEXbFlgaVAQiTA8Ys" #Clave de API proporcionada
-MODEL_ID_TIZAS = "horno2/5"          #ID del modelo para tizas
+MODEL_ID_TIZAS = "horno2/6"          #ID del modelo para tizas
 MODEL_ID_RESISTENCIAS = "muletillas-horno-2/1"        #ID del modelo para resistencias
 #------------
 
