@@ -88,21 +88,49 @@ def draw_distance_lines(image: np.ndarray,
     return output
 
 
-def visualize_depth_map(depth_map: np.ndarray, target_shape: Optional[Tuple[int, int]] = None) -> Optional[np.ndarray]:
-    """Genera una visualización coloreada del mapa de profundidad."""
+def visualize_depth_map(depth_map: np.ndarray, target_shape: Optional[Tuple[int, int]] = None, original_image: np.ndarray = None) -> Optional[np.ndarray]:
+    """Genera una visualización coloreada y mezclada con la realidad."""
     if depth_map is None:
         return None
         
-    d_min = depth_map.min()
-    d_max = depth_map.max()
-    #Normalización 0-255
-    d_norm = (depth_map - d_min) / (d_max - d_min + 1e-6)
-    d_norm = (d_norm * 255).astype(np.uint8)
+    d_min, d_max = depth_map.min(), depth_map.max()
+    
+    p_low, p_high = np.percentile(depth_map, [0.5, 99.5])
+    diff = p_high - p_low
+    
+    # Si la escena es muy plana (menos de 0.1 metros de variación), 
+    # suavizamos la normalización para no ver ruido (hormigueo)
+    if diff < 0.1:
+        d_norm = (depth_map - p_low) / 0.5 # Normalización suave
+    else:
+        d_norm = (depth_map - p_low) / (diff + 1e-6)
+    
+    d_norm = np.clip(d_norm, 0, 1)
+    
+    # Los modelos DepthAnything suelen entregar disparidad (Valores altos = Cerca)
+    # Si d_norm ya tiene 1.0 para lo más cercano, NO invertimos para que sea Blanco/Brillante
+    d_norm_visual = d_norm
+    
+    # Usar TURBO: Rango espectral completo para mayor contraste visual
+    # Azul/Cian (Lejos/Fondo) -> Verde (Medio) -> Amarillo/Rojo (Cerca/Frente)
+    try:
+        colormap = cv2.COLORMAP_TURBO
+    except AttributeError:
+        colormap = cv2.COLORMAP_JET # Fallback para versiones antiguas de OpenCV
+        
+    color_map = cv2.applyColorMap((d_norm_visual * 255).astype(np.uint8), colormap)
     
     if target_shape is not None:
-         d_norm = cv2.resize(d_norm, (target_shape[1], target_shape[0]))
+         color_map = cv2.resize(color_map, (target_shape[1], target_shape[0]))
+    
+    if original_image is not None:
+        # 85% profundidad, 15% realidad (Sólido y profesional)
+        gray_img = cv2.cvtColor(original_image, cv2.COLOR_BGR2GRAY)
+        gray_bgr = cv2.cvtColor(gray_img, cv2.COLOR_GRAY2BGR)
+        blended = cv2.addWeighted(gray_bgr, 0.15, color_map, 0.85, 0)
+        return blended
          
-    return cv2.applyColorMap(d_norm, cv2.COLORMAP_MAGMA)
+    return color_map
 
 def get_roi_crop(image: np.ndarray, contours: List[np.ndarray], padding: int = 20) -> np.ndarray:
     """Recorta la región de interés que contiene todos los contornos."""

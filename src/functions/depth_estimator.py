@@ -1,136 +1,130 @@
 """
-Estimador de Profundidad (MiDaS):
-Encapsula el modelo de Inteligencia Artificial 'MiDaS' (Monocular Depth Estimation).
+Módulo de Estimación de Profundidad:
+Encapsula diferentes modelos de Inteligencia Artificial para Monocular Depth Estimation.
 Su función es estimar qué tan lejos está cada píxel de la cámara basándose solo en una imagen 2D.
 
-Lógica:
-- Carga el modelo de redes neuronales (PyTorch).
-- predict_depth: Recibe una imagen RGB y devuelve una matriz (mapa de calor) donde valores altos significan "cerca" y bajos "lejos".
-- get_metric_depth: Intenta convertir ese mapa abstracto a milímetros reales si se le da una referencia de distancia conocida.
+Modelos Soportados:
+- Depth Anything V2 (Carga vía Transformers/HuggingFace)
+- ZoeDepth (Métrico)
+- MiDaS (Relativo)
 """
 import torch
 import cv2
 import numpy as np
 import os
 
-class MidasDepthEstimator:
-    def __init__(self, model_type="MiDaS_small"):
+# --- PARCHEO DE COMPATIBILIDAD (timm 1.0+) ---
+try:
+    import timm
+    from timm.layers import DropPath
+    import timm.models.vision_transformer as vit
+    if not hasattr(vit, 'DropPath'):
+        vit.DropPath = DropPath
+    import timm.models.layers as layers
+    if not hasattr(layers, 'DropPath'):
+        layers.DropPath = DropPath
+except Exception:
+    pass
+# ---------------------------------------------
+
+class DepthEstimator:
+    def __init__(self, model_type="DepthAnythingV2_ViT_L"):
         """
-        Inicialización del modelo MiDaS.
-        Opciones de model_type: "MiDaS_small" (más rápido), "DPT_Hybrid" (más preciso), "DPT_Large" (máxima precisión)
+        Motor de Profundidad optimizado para Depth Anything V2.
+        Eliminado soporte legado para MiDaS y ZoeDepth.
         """
         self.device = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
-        print(f"Loading MiDaS ({model_type}) on {self.device}...")
+        self.model_type = model_type
+        self.is_metric = False # Depth Anything V2 estándar es relativo
+        
+        print(f"--- Inicializando Depth Anything V2 ({model_type}) en {self.device} ---")
         
         try:
-            #Primer intento: carga estándar desde torch.hub (requiere internet)
-            self.midas = torch.hub.load("intel-isl/MiDaS", model_type, trust_repo=True)
-            self.midas_transforms = torch.hub.load("intel-isl/MiDaS", "transforms")
-        except Exception as e:
-            print(f"Error loading from torch.hub: {e}")
-            local_path = os.path.join(os.getcwd(), "intel-isl", "MiDaS")
+            from transformers import AutoImageProcessor, AutoModelForDepthEstimation
             
-            if os.path.exists(local_path):
-                 print(f"Attempting to load from local path: {local_path}...")
-                 try:
-                     self.midas = torch.hub.load(local_path, model_type, source='local')
-                     self.midas_transforms = torch.hub.load(local_path, "transforms", source='local')
-                 except Exception as local_e:
-                     print(f"Local load failed: {local_e}")
-                     raise local_e
-            else:
-                 print("Local MiDaS repository not found. Depth estimation will be unavailable.")
-                 raise e
+            # Mapeo de modelos soportados
+            hf_mapping = {
+                "DepthAnythingV2_ViT_S": "depth-anything/Depth-Anything-V2-Small-hf",
+                "DepthAnythingV2_ViT_B": "depth-anything/Depth-Anything-V2-Base-hf",
+                "DepthAnythingV2_ViT_L": "depth-anything/Depth-Anything-V2-Large-hf"
+            }
+            
+            model_id = hf_mapping.get(model_type, "depth-anything/Depth-Anything-V2-Large-hf")
+            print(f"Cargando desde Hugging Face: {model_id}")
+            
+            self.image_processor = AutoImageProcessor.from_pretrained(model_id)
+            self.model = AutoModelForDepthEstimation.from_pretrained(model_id)
+            
+        except Exception as e:
+            print(f"ERROR CRÍTICO: No se pudo cargar Depth Anything V2: {e}")
+            raise e
 
-        self.midas.to(self.device)
-        self.midas.eval()
-        
-        #Selección de la transformación adecuada
-        if model_type == "MiDaS_small":
-            self.transform = self.midas_transforms.small_transform
-        else:
-            self.transform = self.midas_transforms.dpt_transform
+        self.model.to(self.device).eval()
 
-    def predict_depth(self, image: np.ndarray, use_flip_aug: bool = True) -> np.ndarray:
+    def predict_depth(self, image: np.ndarray) -> np.ndarray:
         """
-        Retorna un mapa de profundidad relativa inversa en float32.
+        Obtiene el mapa de profundidad relativo usando Depth Anything V2.
         """
         img_rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
         
-        #1. Preparación del batch
-        input_batch = self.transform(img_rgb).to(self.device)
+        # Procesamiento vía Transformers
+        from PIL import Image
+        pil_img = Image.fromarray(img_rgb)
         
-        if use_flip_aug:
-            img_flipped = cv2.flip(img_rgb, 1)
-            input_flip = self.transform(img_flipped).to(self.device)
-            input_batch = torch.cat([input_batch, input_flip], dim=0)
-
+        inputs = self.image_processor(images=pil_img, return_tensors="pt").to(self.device)
+        
         with torch.no_grad():
-            prediction = self.midas(input_batch)
+            outputs = self.model(**inputs)
+            prediction = outputs.predicted_depth
             
-            #2. Redimensionamiento
+            # Interpolación bicúbica al tamaño original
             prediction = torch.nn.functional.interpolate(
                 prediction.unsqueeze(1),
                 size=img_rgb.shape[:2],
                 mode="bicubic",
                 align_corners=False,
-            ).squeeze(1)
-
-            if use_flip_aug:
-                pred_normal = prediction[0]
-                pred_flipped = torch.flip(prediction[1], dims=[1])
-                prediction = (pred_normal + pred_flipped) / 2.0
-            else:
-                prediction = prediction.squeeze()
-
-        depth_map = prediction.cpu().numpy()
+            ).squeeze()
+            
+            depth_map = prediction.cpu().numpy()
         
-        #3. Refinamiento Seguro
+        # Refinamiento Universal de Bordes (Opcional pero recomendado)
         try:
+            # Normalizar para el filtro guiado
+            d_min, d_max = depth_map.min(), depth_map.max()
+            d_norm = ((depth_map - d_min) / (d_max - d_min + 1e-6) * 255).astype(np.uint8)
+            
+            # Usar la imagen original como guía para preservar bordes
             if hasattr(cv2, 'ximgproc'):
-                #Uso de filtro guiado si está disponible la versión contrib (mejor calidad)
-                d_min, d_max = depth_map.min(), depth_map.max()
-                d_norm = ((depth_map - d_min) / (d_max - d_min + 1e-6) * 255).astype(np.uint8)
-                refined = cv2.ximgproc.guidedFilter(guide=image, src=d_norm, radius=8, eps=50)
-                #Retorno a escala float original
+                refined = cv2.ximgproc.guidedFilter(guide=image, src=d_norm, radius=10, eps=100)
+                # Des-normalizar
                 return (refined.astype(np.float32) / 255.0) * (d_max - d_min) + d_min
             else:
-                #Respaldo: Suavizado bilateral para preservar bordes
-                return cv2.bilateralFilter(depth_map.astype(np.float32), 9, 75, 75)
-        except Exception as e:
-            print(f"Refinement failed, returning raw depth: {e}")
+                return depth_map
+                
+        except Exception:
             return depth_map
 
     def get_metric_depth(self, image: np.ndarray, known_distance_mm: float, ref_point: tuple = None) -> np.ndarray:
         """
-        Retorna un mapa de profundidad métrica estimado en mm.
-        Requiere una distancia conocida en un punto de referencia para calibrar la escala.
-        Si ref_point es None, usa el centro de la imagen.
+        Convierte la profundidad relativa a métrica (mm) usando un punto de referencia conocido.
+        Depth Anything es relativo (disparidad inversa), por lo que:
+        Distancia = Escala / Profundidad_Predicha
         """
-        relative_depth_map = self.predict_depth(image)
+        depth_map = self.predict_depth(image)
+        h, w = depth_map.shape
+        rx, ry = (w//2, h//2) if ref_point is None else ref_point
         
-        h, w = relative_depth_map.shape
-        if ref_point is None:
-            ref_x, ref_y = w // 2, h // 2
-        else:
-            ref_x, ref_y = ref_point
-            
-        #Limitación de las coordenadas
-        ref_x = max(0, min(w-1, int(ref_x)))
-        ref_y = max(0, min(h-1, int(ref_y)))
-        
-        pred_at_ref = relative_depth_map[ref_y, ref_x]
-        
-        #Evitar división por cero
+        # Obtener valor en el punto de referencia
+        pred_at_ref = depth_map[int(ry), int(rx)]
         if pred_at_ref <= 0: pred_at_ref = 0.0001
+
+        # Calcular factor de escala: Scale = Distancia_Real * Valor_Predicho
+        scale = known_distance_mm * pred_at_ref
         
-        #Cálculo de la constante de calibración
-        scale_factor = known_distance_mm * pred_at_ref
+        # Evitar división por cero
+        safe_d = np.maximum(depth_map, 0.0001)
         
-        #Mapa de profundidad métrica (mm) = escala / mapa_de_profundidad_relativa
-        safe_relative = relative_depth_map.copy()
-        safe_relative[safe_relative <= 0] = 0.0001
+        # Mapa en mm = Escala / Mapa_Predicho
+        depth_mm = scale / safe_d
         
-        metric_depth_map_mm = scale_factor / safe_relative
-        
-        return metric_depth_map_mm, relative_depth_map
+        return depth_mm, depth_map
