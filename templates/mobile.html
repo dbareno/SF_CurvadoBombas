@@ -338,13 +338,32 @@
                 style="width: 100%; padding: 10px; background: #ffa502; color: #000; border: none; border-radius: 5px; font-weight: bold; cursor: pointer; margin-top: 10px;">
                 💾 GUARDAR CALIBRACIÓN
             </button>
+
+            <!-- Control de Foco Manual -->
+            <div id="focusControl"
+                style="margin-top: 15px; display: none; background: rgba(255,165,2,0.1); padding: 10px; border-radius: 8px; border: 1px solid #ffa50255;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px;">
+                    <span style="color: #ffa502; font-size: 13px; font-weight: bold;">FOCO MANUAL</span>
+                    <button onclick="toggleAutofocus()" id="afBtn"
+                        style="font-size: 10px; padding: 2px 8px; background: #2ed573; border: none; border-radius: 4px; color: #fff; cursor: pointer;">AF:
+                        ON</button>
+                </div>
+                <input type="range" id="focusSlider" min="0" max="100" step="1" value="0"
+                    style="width: 100%; cursor: pointer; accent-color: #ffa502;" oninput="applyManualFocus(this.value)">
+                <small id="focusValText" style="color: #666; font-size: 10px; display: block; text-align: right;">Dist:
+                    -</small>
+            </div>
+
             <small style="color: #666; margin-top: 5px; display: block;">Use <b>Factor Calibración</b> para corregir la
                 escala total y <b>Bias</b> para ajustar errores cuando está muy cerca del vidrio.</small>
         </div>
     </details>
 
-    <div class="controls">
-        <button class="btn-capture" onclick="captureAndAnalyze()">CAPTURAR & ANALIZAR</button>
+    <div class="controls" style="display: flex; gap: 10px;">
+        <button class="btn-capture" style="flex: 2;" onclick="captureAndAnalyze()">CAPTURAR & ANALIZAR</button>
+        <button class="btn-clear"
+            style="flex: 1; background: #ff4757; color: #fff; border: none; border-radius: 8px; font-weight: bold; cursor: pointer;"
+            onclick="resetMapping()">LIMPIAR MAPA</button>
     </div>
 
     <div class="result-container">
@@ -411,7 +430,9 @@
             debugLog.innerHTML += "<div>" + msg + "</div>";
         }
 
-        // Camera Initialization
+        // Camera Initialization & Focus logic
+        let videoTrack = null;
+
         async function initCamera() {
             log("Iniciando cámara...");
 
@@ -422,7 +443,6 @@
             }
 
             try {
-                // Try back camera first
                 const stream = await navigator.mediaDevices.getUserMedia({
                     video: {
                         facingMode: "environment",
@@ -433,13 +453,13 @@
                 });
                 gotStream(stream);
             } catch (err) {
-                log("Fallo cámara trasera: " + err.name + ". Probando default...");
+                log("Fallo cámara trasera. Probando default...");
                 try {
                     const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
                     gotStream(stream);
                 } catch (e) {
-                    log("Error fatal cámara: " + e.name + " - " + e.message);
-                    infoText.innerText = "No se pudo acceder a la cámara. Verifique permisos y HTTPS.";
+                    log("Error fatal cámara: " + e.message);
+                    infoText.innerText = "No se pudo acceder a la cámara.";
                 }
             }
         }
@@ -447,11 +467,70 @@
         function gotStream(stream) {
             log("Stream obtenido. Configurando video...");
             video.srcObject = stream;
+            videoTrack = stream.getVideoTracks()[0];
+
+            // Detectar capacidades de foco
+            setTimeout(checkFocusCapabilities, 1000); // Dar tiempo al track para inicializarse
+
             video.onloadedmetadata = () => {
                 log(`Video listo: ${video.videoWidth}x${video.videoHeight}`);
                 video.play();
                 infoText.innerText = "Cámara lista. Encuadre y capture.";
             };
+        }
+
+        function checkFocusCapabilities() {
+            if (!videoTrack) return;
+            try {
+                const caps = videoTrack.getCapabilities();
+                const focusDiv = document.getElementById('focusControl');
+
+                if (caps.focusMode && caps.focusMode.includes('manual')) {
+                    focusDiv.style.display = 'block';
+                    const slider = document.getElementById('focusSlider');
+                    slider.min = caps.focusDistance.min;
+                    slider.max = caps.focusDistance.max;
+                    slider.step = caps.focusDistance.step || 0.01;
+                    slider.value = caps.focusDistance.min;
+                    log(`Foco manual soportado: [${slider.min} - ${slider.max}]`);
+                } else {
+                    log("Foco manual no soportado en este dispositivo.");
+                }
+            } catch (e) {
+                log("Error al verificar capacidades de foco: " + e);
+            }
+        }
+
+        async function applyManualFocus(val) {
+            if (!videoTrack) return;
+            document.getElementById('focusValText').innerText = `Dist: ${val}`;
+            document.getElementById('afBtn').style.background = '#ff4757';
+            document.getElementById('afBtn').innerText = 'AF: OFF';
+            try {
+                await videoTrack.applyConstraints({
+                    advanced: [{ focusMode: 'manual', focusDistance: parseFloat(val) }]
+                });
+            } catch (e) {
+                log("Error aplicando foco: " + e);
+            }
+        }
+
+        async function toggleAutofocus() {
+            if (!videoTrack) return;
+            const btn = document.getElementById('afBtn');
+            try {
+                if (btn.innerText === 'AF: OFF') {
+                    await videoTrack.applyConstraints({
+                        advanced: [{ focusMode: 'continuous' }]
+                    });
+                    btn.style.background = '#2ed573';
+                    btn.innerText = 'AF: ON';
+                } else {
+                    applyManualFocus(document.getElementById('focusSlider').value);
+                }
+            } catch (e) {
+                log("Error toggling AF: " + e);
+            }
         }
 
         let lastResultImg = null;
@@ -841,6 +920,24 @@
                     }
                 })
                 .catch(e => console.error("Error loading config:", e));
+        }
+
+        async function resetMapping() {
+            if (!confirm("¿Deseas borrar todas las detecciones guardadas y reiniciar el mapa global?")) return;
+            try {
+                const response = await fetch('/reset_mapping', { method: 'POST' });
+                const data = await response.json();
+                if (data.success) {
+                    infoText.innerText = "Mapa reiniciado. Inicie nueva captura.";
+                    // Limpiar el canvas del mapa si existe
+                    const canvasMap = document.getElementById('ovenMapCanvas');
+                    const ctx = canvasMap.getContext('2d');
+                    ctx.clearRect(0, 0, canvasMap.width, canvasMap.height);
+                    log("Memoria del mapa borrada por el usuario.");
+                }
+            } catch (e) {
+                log("Error al reiniciar mapa: " + e);
+            }
         }
 
         function saveCalibration() {
