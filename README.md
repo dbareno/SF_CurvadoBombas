@@ -11,7 +11,7 @@ Sistema inteligente de control para el proceso de curvado de bombas en hornos. U
 - **Escalabilidad Multicámara**: Soporte para múltiples ventanas de visión proyectadas a un mapa global del horno.
 - **Dashboard Móvil**: Interfaz optimizada para celulares con reporte de estados en cuadrícula 3x3 y tabla técnica de validación.
 
-## 🔄 Flujo de Funcionamiento (The Pipeline)
+## Flujo de Funcionamiento (The Pipeline)
 El sistema opera en un ciclo de 4 etapas clave para asegurar un curvado perfecto:
 
 ### 1. Captura e Inteligencia Espacial
@@ -29,13 +29,19 @@ El sistema opera en un ciclo de 4 etapas clave para asegurar un curvado perfecto
 * **Mapa Maestro**: Proyecta las detecciones de todas las cámaras a un mapa global del horno dividido en 3 canales: **Izquierda, Centro y Derecha**.
 * **Agrupamiento**: Las tizas se clasifican por su "resistencia de influencia" basándose en el archivo `oven_config.json`.
 
-### 4. Lógica de Control y Balanceo 
-Para cada grupo (Independiente), el sistema toma decisiones de control:
-* **Condición de Arribo**: Si todas las tizas del grupo están a ≤ 5mm, se apaga la zona completa mientras se cambia el paso a enfriamiento para tener todas las resistencias activadas a un menor setpoint.
-* **Balanceo Local**: Compara el Frente vs el Fondo de cada grupo. Si un extremo baja más rápido, el sistema **sugiere apagar** la resistencia de esa zona específica para nivelar la pieza.
-* **Estado de Marcha**: Si están nivelados (tolerancia 2mm), mantiene todo el calor para un descenso uniforme.
+### 4. Lógica de Control y "Cerebro" del Horno
+El sistema toma decisiones dinámicas basadas en el estado global (fusionando datos de todas las cámaras):
 
-## 🛠 Estructura del Proyecto
+1.  **Estado Global Persistente**: El sistema recuerda la última posición vista por cada cámara. Esto permite que el operario tome fotos en secuencia (Izquierda -> Centro -> Derecha) y el sistema construya un panorama 2D total del horno.
+2.  **Gestión de Inicio Inteligente**: Si se detectan tizas pero no hay reflejos aún (inicio de curva), el sistema mantiene el setpoint máximo (600°C) y todas las resistencias ON para asegurar el calentamiento.
+3.  **Fases de Temperatura**:
+    *   **TRABAJO (600°C)**: Calor máximo para iniciar el descenso.
+    *   **APROXIMACIÓN / FLOTADO (540°C)**: Cuando el vidrio está cerca de su forma final, el sistema baja suavemente la temperatura para estabilizarlo y evitar que el enfriamiento brusco recupere la forma (memoria del vidrio).
+    *   **ARRIBO / ENFRIAMIENTO (500°C)**: Una vez alcanzada la meta, se activa una rampa de enfriamiento controlada.
+4.  **Regla de Adyacencia Térmica**: Si una zona baja demasiado rápido, el sistema no solo apaga la resistencia superior, sino que apaga las resistencias en un radio de 60cm para crear un "vacío térmico" efectivo y nivelar la pieza.
+5.  **Balanceo 2D Real**: Las decisiones de ON/OFF ahora filtran tizas por coordenadas X y Z, influyendo solo en las resistencias donde la tiza tiene impacto físico directo según el mapa del horno.
+
+## Estructura del Proyecto
 - `mobile_app.py`: Servidor Flask principal optimizado para acceso móvil (Puerto 5500). Gestiona modos de Tizas y Resistencias.
 - `chalk_mapping.py`: El "Cerebro" de decisión. Procesa coordenadas espaciales y aplica reglas de balanceo dinámico.
 - `oven_config.json`: Configuración espacial del horno (Resistencias, Cámaras, Límites de Profundidad).
