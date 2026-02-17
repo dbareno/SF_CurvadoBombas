@@ -67,8 +67,14 @@ def save_config():
         if not data or 'control_params' not in data:
             return jsonify({'success': False, 'error': 'No control_params provided'})
             
+        old_model = chalk_mapper.config['control_params'].get('depth_model_type')
         chalk_mapper.config['control_params'].update(data['control_params'])
+        new_model = chalk_mapper.config['control_params'].get('depth_model_type')
         
+        # Reinicializar motor si cambió el modelo
+        if old_model != new_model and analyzers.get('tizas'):
+            analyzers['tizas'].initialize_depth_engine(model_type=new_model)
+            
         with open('oven_config.json', 'w', encoding='utf-8') as f:
             json.dump(chalk_mapper.config, f, indent=4)
             
@@ -156,7 +162,7 @@ def analyze():
             analyzer.use_fixed_depth = data.get('use_fixed_depth', False)
             analyzer.use_background_anchoring = data.get('use_bg_anchor', False)
             
-            mode_str = "FIXED" if analyzer.use_fixed_depth else ("AUTO-FONDO" if analyzer.use_background_anchoring else "RELATIVO MANUAL")
+            mode_str = "FIXED" if analyzer.use_fixed_depth else ("AUTO-FONDO" if analyzer.use_background_anchoring else "IA AUTÓNOMA")
             print(f"Calibration Mode: {mode_str} | Distance: {dist_mm}mm")
             
             #2. Actualizar calibración del mapeador global (Para esta ejecución)
@@ -244,8 +250,8 @@ def analyze():
         
         #Obtención de mapa de profundidad si está disponible
         depth_b64 = None
-        if analyzer.midas is not None:
-             depth_img = analyzer.get_depth_map_image(target_shape=frame.shape)
+        if analyzer.depth_engine is not None:
+             depth_img = analyzer.get_depth_map_image(target_shape=frame.shape, original_image=frame)
              if depth_img is not None:
                   _, d_buffer = cv2.imencode('.jpg', depth_img)
                   depth_b64 = base64.b64encode(d_buffer).decode('utf-8')
@@ -271,8 +277,16 @@ def analyze():
         print(f"Error processing: {e}")
         return jsonify({'success': False, 'error': str(e)})
 
+@app.route('/reset_mapping', methods=['POST'])
+def reset_mapping():
+    try:
+        chalk_mapper.reset_memory()
+        return jsonify({'success': True, 'message': 'Memoria del mapa reiniciada correctamente.'})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)})
+
 if __name__ == '__main__':
     #Ejecución en 0.0.0.0:5500 con HTTPS para acceso LAN móvil
     print("Starting Mobile API at https://0.0.0.0:5500")
-    print("IMPORTANTE: Acepta la advertencia de seguridad en el navegador de tu celular (Certificado Autofirmado).")
+    print("IMPORTANTE: Aceptar la advertencia de seguridad en el navegador de tu celular (Certificado Autofirmado) para poder usar la cámara.")
     app.run(host='0.0.0.0', port=5500, debug=True, ssl_context='adhoc')
