@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 import os
 import tempfile
+import time
 from typing import Tuple, List, Dict
 import src.functions.geometry as geom
 import src.functions.visualizer as viz
@@ -49,7 +50,33 @@ class BaseAnalyzer:
         self.cam_focal_length_mm = 4.3
         self.cam_sensor_height_mm = 4.5
         self.max_depth_limit_mm = 2337.0
+        
+        # Atributos de Control Predictivo
+        self.prev_time = None
+        self.prev_dist_mm = None
+        self.current_velocity_mm_s = 0.0
+        self.braking_distance_mm = 0.0
+        self.recommended_setpoint = 600 # Default to work setpoint
+        
+        # Parametros de Control (Defaults)
+        self.thermal_inertia_constant = 0.5
+        self.min_stop_distance_mm = 2.0
+        self.approach_setpoint = 540
+        self.work_setpoint = 600
 
+    def update_control_params(self, **kwargs):
+        """Actualiza parámetros de control dinámicamente."""
+        if 'thermal_inertia_constant' in kwargs: self.thermal_inertia_constant = kwargs['thermal_inertia_constant']
+        if 'min_stop_distance_mm' in kwargs: self.min_stop_distance_mm = kwargs['min_stop_distance_mm']
+        if 'approach_setpoint' in kwargs: self.approach_setpoint = kwargs['approach_setpoint']
+        if 'work_setpoint' in kwargs: self.work_setpoint = kwargs['work_setpoint']
+
+    def calculate_braking_distance(self):
+        """Calcula la distancia de seguridad: D_stop = D_min + (v * k_inertia)."""
+        # Asumimos velocidad positiva si la distancia está disminuyendo (vidrio cayendo)
+        effective_velocity = max(0, self.current_velocity_mm_s)
+        self.braking_distance_mm = self.min_stop_distance_mm + (effective_velocity * self.thermal_inertia_constant)
+        return self.braking_distance_mm
     def _get_contour_center(self, contour):
         """Obtiene el centro (cx, cy) de un contorno usando momentos."""
         M = cv2.moments(contour)
@@ -143,7 +170,7 @@ class BaseAnalyzer:
         dist, p1, p2 = geom.calculate_vertical_distance(top, bottom, overlap_metrics)
         return (i, j, dist, p1, p2)
 
-    def calculate_distances(self):
+    def calculate_distances(self, image_shape: Tuple[int, int] = None, validation_dt: float = None):
         self.distances = []
         if len(self.contours) < 2: return
         pairs = [(i, j) for i in range(len(self.contours)) for j in range(i+1, len(self.contours))]
@@ -155,7 +182,7 @@ class BaseAnalyzer:
         candidates.sort(key=lambda x: x[2])
         final_distances = []
         for cand in candidates:
-            _, _, dist, p1, p2 = cand
+            _, _, dist_px_val, p1, p2 = cand # Rename to avoid confusion
             cand_x = p1[0]
             cand_y_range = (min(p1[1], p2[1]), max(p1[1], p2[1]))
             conflict = False
@@ -170,6 +197,60 @@ class BaseAnalyzer:
                         break
             if not conflict: final_distances.append(cand)
         self.distances = final_distances
+
+        # Lógica de Control Predictivo
+        if image_shape and self.distances:
+            # Usar la mejor distancia (la menor detectada, idealmente vidrio-molde)
+            best_pair = self.distances[0]
+            dist_px = best_pair[2]
+            
+            # Obtener distancia real en mm
+            dist_mm = self.get_mm_distance_for_pair(dist_px, best_pair[0], best_pair[1], image_shape)
+            
+            # Cálculo de Velocidad (v = delta_d / delta_t)
+            current_time = time.time()
+            
+            # A. Modo Manual / Validación (el usuario define el tiempo transcurrido)
+            if validation_dt is not None and validation_dt > 0:
+                if self.prev_dist_mm is not None:
+                    dd = self.prev_dist_mm - dist_mm
+                    self.current_velocity_mm_s = dd / validation_dt
+                else:
+                    self.current_velocity_mm_s = 0.0
+            
+            # B. Modo Automático (tiempo real)
+            elif self.prev_time is not None:
+                dt = current_time - self.prev_time
+                # Filtrar saltos de tiempo muy grandes (ej. pausas, lag)
+                if dt > 0 and dt < 1.0: 
+                    # Si el vidrio cae, la distancia disminuye. Delta D positivo implica velocidad de caída.
+                    # d_prev (may) - d_curr (men) = positivo
+                    if self.prev_dist_mm is not None:
+                        dd = self.prev_dist_mm - dist_mm
+                        self.current_velocity_mm_s = dd / dt
+                else:
+                    self.current_velocity_mm_s = 0.0 # Reiniciar si pasa mucho tiempo
+            
+            # Actualizar estado previo
+            self.prev_time = current_time
+            self.prev_dist_mm = dist_mm
+            
+            # Calcular Distancia de Frenado
+            self.calculate_braking_distance()
+            
+            # Decisión de Setpoint: Si estamos dentro de la distancia de frenado -> APPROACH/OFF
+            # El usuario pidió bajar a approach_setpoint (540) logicamente antes de llegar
+            if dist_mm <= self.braking_distance_mm:
+                self.recommended_setpoint = self.approach_setpoint
+            else:
+                self.recommended_setpoint = self.work_setpoint
+        else:
+            # Si no hay mediciones, conservar estado o reiniciar de forma segura?
+            # Por seguridad, si perdemos tracking, no cambiamos setpoint abruptamente, 
+            # pero reseteamos velocidad
+            self.current_velocity_mm_s = 0.0
+            self.prev_time = None
+            self.prev_dist_mm = None
 
     def set_camera_params(self, distance_mm: float, focal_length_mm: float = 4.3, sensor_height_mm: float = 4.5, max_depth_limit_mm: float = 2337.0):
         self.cam_distance_mm = distance_mm
@@ -248,7 +329,7 @@ class RoboflowAnalyzer(BaseAnalyzer):
         self.client = InferenceHTTPClient(api_url="https://serverless.roboflow.com", api_key=api_key)
         self.model_id = model_id
 
-    def analyze(self, image: np.ndarray, task_type='general', view_depth: bool = False) -> np.ndarray:
+    def analyze(self, image: np.ndarray, task_type='general', view_depth: bool = False, validation_dt: float = None) -> np.ndarray:
         if self.depth_engine is not None:
             self.depth_map = self.depth_engine.predict_depth(image)
             if view_depth: return self.get_depth_map_image(target_shape=image.shape, original_image=image)
@@ -279,7 +360,7 @@ class RoboflowAnalyzer(BaseAnalyzer):
              return self.draw_results(image, draw_classes=True)
         else:
             self.calibrate_with_depth_map(image.shape[0])
-            self.calculate_distances()
+            self.calculate_distances(image.shape, validation_dt=validation_dt)
             return self.draw_results(image)
 
     def get_roi(self, image: np.ndarray, padding: int = 20) -> np.ndarray:
@@ -315,11 +396,11 @@ class ContourAnalyzer(BaseAnalyzer):
         valid.sort(key=cv2.contourArea, reverse=True)
         self.contours = valid
 
-    def analyze(self, image: np.ndarray, return_intermediates=False) -> np.ndarray:
+    def analyze(self, image: np.ndarray, return_intermediates=False, validation_dt: float = None) -> np.ndarray:
         mask = self.create_combined_mask(image)
         p_mask = self.process_mask(mask)
         self.find_contours_traditional(p_mask)
-        self.calculate_distances()
+        self.calculate_distances(image.shape, validation_dt=validation_dt)
         res_img = self.draw_results(image)
         return (res_img, mask, p_mask) if return_intermediates else res_img
 
@@ -329,7 +410,7 @@ class RTDETRAnalyzer(BaseAnalyzer):
         if RTDETR is None: raise ImportError("Ultralytics not found.")
         self.model = RTDETR(model_path)
 
-    def analyze(self, image: np.ndarray, conf_threshold: float = 0.5) -> np.ndarray:
+    def analyze(self, image: np.ndarray, conf_threshold: float = 0.5, validation_dt: float = None) -> np.ndarray:
         results = self.model(image, conf=conf_threshold, verbose=False)
         self.contours = []
         if results:
@@ -342,5 +423,5 @@ class RTDETRAnalyzer(BaseAnalyzer):
                     x1, y1, x2, y2 = map(int, box[:4])
                     self.contours.append(np.array([[[x1, y1]],[[x2, y1]],[[x2, y2]],[[x1, y2]]], dtype=np.int32))
         self.contours.sort(key=cv2.contourArea, reverse=True)
-        self.calculate_distances()
+        self.calculate_distances(image.shape, validation_dt=validation_dt)
         return self.draw_results(image)
