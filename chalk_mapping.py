@@ -110,7 +110,7 @@ class ChalkMappingSystem:
             ]
             
         return config
-
+#purueba
     def reload_config(self, path='oven_config.json'):
         """Recarga la configuración desde el disco y actualiza parámetros."""
         new_config = self._load_config(path)
