@@ -172,6 +172,15 @@ def analyze():
         except Exception as e:
             print(f"Error parseando parametros: {e}")
 
+        validation_dt = None
+        try:
+             val = data.get('validation_dt')
+             if val is not None:
+                 validation_dt = float(val)
+                 print(f"Modo Validación Manual: dt={validation_dt}s")
+        except ValueError:
+            pass
+
         #Lógica de Mapeo (Si se está en modo tizas y no solo viendo profundidad)
         msg = ""
         off_switches = []
@@ -180,7 +189,7 @@ def analyze():
             h, w = frame.shape[:2]
             
             #Ejecutar análisis en el frame actual
-            res_img = analyzer.analyze(frame, task_type=task_type, view_depth=view_depth)
+            res_img = analyzer.analyze(frame, task_type=task_type, view_depth=view_depth, validation_dt=validation_dt)
             
             if view_depth:
                 # Si estamos viendo profundidad, no ejecutamos lógica de switches para evitar errores de desempaquetado
@@ -221,9 +230,14 @@ def analyze():
                 off_switches, status_msg, global_chalks, extra_data = chalk_mapper.determine_switches_to_off(chalks_data, reflections_data, camera_id=camera_id)
                 msg = status_msg
                 target_setpoint = extra_data.get('target_setpoint', 600)
+                # Si el analyzer sugiere control predictivo, sobreescribir
+                if analyzer.recommended_setpoint != analyzer.work_setpoint:
+                    target_setpoint = analyzer.recommended_setpoint
+                    msg += f" [PREDICCIÓN: Baja Vel. Detectada. Setpoint -> {target_setpoint}]"
+
                 cooling_mode = extra_data.get('cooling_mode', False)
         else:
-            res_img = analyzer.analyze(frame, task_type=task_type, view_depth=view_depth)
+            res_img = analyzer.analyze(frame, task_type=task_type, view_depth=view_depth, validation_dt=validation_dt)
             off_switches = []
             target_setpoint = 600
             cooling_mode = False
