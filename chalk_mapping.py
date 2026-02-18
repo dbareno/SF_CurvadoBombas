@@ -63,10 +63,16 @@ class ChalkMappingSystem:
         
         # MEMORIA SENSOR (Punto 5): Almacena detecciones por cámara para tener visión completa
         import time
+
+        # MEMORIA SENSOR (Punto 5): Almacena detecciones por cámara para tener visión completa
         self.global_state = {
             "cameras": {}, # {cam_id: {"chalks": [], "reflections": [], "timestamp": float}}
             "last_decision": {"off_list": [], "status_msg": "", "extra_data": {}}
         }
+        
+        # HISTORIAL DE MOVIMIENTO (Para cálculo de velocidad por cámara)
+        # {cam_id: {"chalks": [{id, gx, gz...}], "timestamp": float}}
+        self.camera_history = {}
 
     def _load_config(self, path):
         if not os.path.exists(path):
@@ -256,14 +262,98 @@ class ChalkMappingSystem:
                 "timestamp": time.time()
             }
 
-        # 2. CONSOLIDAR TODAS LAS DETECCIONES (Mapeo a Mapa Global)
+        # 2. CONSOLIDAR PAREJAS (Tiza + Reflejo) -> ENTIDADES ÚNICAS
+        # El usuario indica que Tiza y Reflejo son "una sola cosa una encima de otra".
+        # Solo procesamos PARES validados por el analyzer.
+        
         all_chalks_unfiltered = []
+        
         for cam_id, data in self.global_state["cameras"].items():
-            # PUNTO 1: Ahora es persistente. Se queda guardado hasta que se dé clic en "Borrar"
-            for c in data["chalks"]:
-                    gx, gz = self.map_to_global(cam_id, c['x_map'], c['z_mm'])
-                    ref_dist = self._get_chalk_ref_dist(c, data["chalks"], data["reflections"])
-                    all_chalks_unfiltered.append({**c, 'gx': gx, 'gz': gz, 'ref_dist': ref_dist, 'cam_id': cam_id})
+            # data["chalks"] tiene la lista cruda
+            # data["reflections"] tiene identificadores de pares: {'pair': (idx1, idx2), 'dist_mm': ...}
+            
+            raw_chalks = data["chalks"]
+            raw_refs = data["reflections"]
+            
+            if not raw_chalks: continue
+
+            # Procesamos cada PAR como una entidad única
+            for k, ref in enumerate(raw_refs):
+                idx1, idx2 = ref['pair']
+                if idx1 >= len(raw_chalks) or idx2 >= len(raw_chalks): continue
+                
+                c1 = raw_chalks[idx1]
+                c2 = raw_chalks[idx2]
+                
+                # ID ÚNICO GLOBAL: {CAM_ID}_P{Index}
+                unique_id = f"{cam_id}_P{k+1}"
+                
+                # POSICIÓN PROMEDIO (Centro del par)
+                # Usamos el promedio de sus coordenadas para ubicarlo en el mapa
+                avg_x_map = (c1['x_map'] + c2['x_map']) / 2.0
+                avg_z_mm_cam = (c1['z_mm'] + c2['z_mm']) / 2.0 # Distancia a cámara promedio (solo para mapeo Z)
+                
+                # Mapear al Horno Global
+                gx, gz = self.map_to_global(cam_id, avg_x_map, avg_z_mm_cam)
+                
+                # ENTIDAD LÓGICA
+                pair_entity = {
+                    'id': unique_id,
+                    'cam_id': cam_id,
+                    'gx': gx,
+                    'gz': gz,
+                    'ref_dist': ref['dist_mm'], # La "Diferencia" entre tiza y reflejo es la métrica clave
+                    'x_map': avg_x_map, # Guardamos para tracking visual si se requiere
+                    'velocity_mm_s': 0.0 # Placeholder
+                }
+                
+                # --- CÁLCULO DE VELOCIDAD (Para este Par Específico) ---
+                # Buscamos este mismo ID en el historial de la cámara
+                prev_cam_data = self.camera_history.get(cam_id)
+                if prev_cam_data:
+                    current_time = self.global_state["cameras"][cam_id]["timestamp"]
+                    dt = current_time - prev_cam_data["timestamp"]
+                    
+                    if dt > 0:
+                        # Buscar pareja anterior por proximidad geometrica (el ID numérico puede cambiar si detecta menos tizas)
+                        best_match = None
+                        min_d = 0.15 # 15% de ancho de pantalla de tolerancia
+                        
+                        for prev_p in prev_cam_data["pairs"]:
+                            # Distancia en el mapa X (La tiza cae vertical, X no cambia mucho)
+                            d_x = abs(avg_x_map - prev_p['x_map'])
+                            if d_x < min_d:
+                                min_d = d_x
+                                best_match = prev_p
+                        
+                        if best_match:
+                            # VELOCIDAD DE APROXIMACIÓN (Cambio en ref_dist)
+                            # Si ref_dist disminuye -> se acercan -> vidrio curvando/cayendo? 
+                            # Asumimos velocidad positiva = cambio absoluto o dirección de curvado
+                            # User: "velocidad de aproximación ... y su reflejo"
+                            # v = (Dist_Prev - Dist_Curr) / dt
+                            # Si antes 50mm, ahora 40mm -> Recorrió 10mm -> V > 0
+                            
+                            v = (best_match['ref_dist'] - pair_entity['ref_dist']) / dt
+                            pair_entity['velocity_mm_s'] = v
+                
+                all_chalks_unfiltered.append(pair_entity)
+
+        # Actualizar Historial con los PARES procesados (no raw chalks)
+        # Esto reemplaza la lógica anterior de historial
+        for cam_id in self.global_state["cameras"]:
+             # Reconstruir lista de pares para guardar
+             if cam_id not in self.camera_history: self.camera_history[cam_id] = {"pairs": [], "timestamp": 0}
+             
+             # Filtramos los de esta camara recien creados
+             current_pairs = [p for p in all_chalks_unfiltered if p['cam_id'] == cam_id]
+             
+             if current_pairs: # Solo actualizamos si hubo detección, para no borrar memoria con vacíos
+                 import copy
+                 self.camera_history[cam_id] = {
+                    "pairs": copy.deepcopy(current_pairs),
+                    "timestamp": self.global_state["cameras"][cam_id]["timestamp"]
+                 }
 
         if not all_chalks_unfiltered:
             self.current_setpoint = work_sp
@@ -294,11 +384,45 @@ class ChalkMappingSystem:
         all_approaching = all(c['ref_dist'] <= approach_thresh for c in global_chalks if c['ref_dist'] is not None)
         
         zones_x = self._get_unique_zones()
+        
         zone_min_dist = {}
         for z_range in zones_x:
             z_chalks = [c for c in global_chalks if z_range[0] <= c['gx'] <= z_range[1]]
             dists = [c['ref_dist'] for c in z_chalks if c['ref_dist'] is not None]
             if dists: zone_min_dist[tuple(z_range)] = min(dists)
+
+        # 6. MANTENER VELOCIDAD EN GLOBAL
+        # Ahora que tenemos 'velocity_mm_s' en los chalks locales, asegurarnos que pase a global
+        # (Ya está en 'chalks' -> 'global_state' -> 'all_chalks_unfiltered')
+        # Pero verificar si 'map_to_global' lo preserva... 
+        # map_to_global retorna coords, no dicta. 
+        # Lo estamos haciendo en bucle arriba: 
+        # all_chalks_unfiltered.append({**c, ...}) -> SI COPIA todo. OK.
+
+        # 7. PROMEDIO DE VELOCIDAD GLOBAL
+        all_velocities = [c.get('velocity_mm_s', 0.0) for c in global_chalks]
+        avg_velocity = sum(all_velocities) / len(all_velocities) if all_velocities else 0.0
+        
+        # Detectar Frenado necesario
+        # D_stop = D_min + (v * k)
+        k_inertia = self.config['control_params'].get('thermal_inertia_constant', 0.5)
+        min_stop = self.config['control_params'].get('min_stop_distance_mm', 2.0)
+        
+        # Usamos la velocidad máxima detected para seguridad
+        max_velocity = max(all_velocities) if all_velocities else 0.0
+        # Velocidad efectiva (solo si cae/positiva)
+        eff_vel = max(0, max_velocity)
+        
+        braking_dist = min_stop + (eff_vel * k_inertia)
+        
+        # LOGICA C: ACTUALIZACIÓN DE SETPOINT BASADO EN VELOCIDAD/DISTANCIA
+        # Si alguna tiza está dentro de su distancia de frenado -> APPROACH
+        should_brake = False
+        for c in global_chalks:
+            if c.get('ref_dist') is not None and c['ref_dist'] <= braking_dist:
+                should_brake = True
+                break
+
         
         diff_global = 0
         is_globally_balanced = True
@@ -331,7 +455,11 @@ class ChalkMappingSystem:
         self.cooling_mode = False
         self.cooling_start_time = None
         
-        if all_approaching:
+        # LÓGICA DE SETPOINT DINÁMICO (Predicción + Aproximación)
+        if should_brake:
+            self.current_setpoint = approach_sp
+            phase_name = f"FRENADO (v={max_velocity:.1f})"
+        elif all_approaching:
             self.current_setpoint = approach_sp
             phase_name = "APROXIMACIÓN"
         else:
