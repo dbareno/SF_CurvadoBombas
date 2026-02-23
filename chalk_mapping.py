@@ -144,7 +144,7 @@ class ChalkMappingSystem:
         """Ayuda para obtener la configuración de una cámara por su ID."""
         return next((c for c in self.config['cameras'] if c['id'] == camera_id), self.config['cameras'][0])
 
-    def map_to_global(self, camera_id, x_local, z_mm):
+    def map_to_global(self, camera_id, x_local, z_mm, override_gz=None):
         """
         Toma una detección local de una cámara y la proyecta al espacio global del horno.
         """
@@ -155,12 +155,14 @@ class ChalkMappingSystem:
         #1. Proyectar X (Relativo al ancho de la ventana de la cámara)
         x_global = x_min_win + (x_local * (x_max_win - x_min_win))
 
-        #2. Aplicar Factor de Calibración Global y Bias
-        depth_factor = self.config['control_params'].get('depth_calibration_factor', 1.0)
-        depth_bias = self.config['control_params'].get('depth_bias_mm', 0.0)
-        
-        #Z_calibrada = (Z_detectada * Factor) + Bias
-        z_mm_calibrated = (z_mm * depth_factor) + depth_bias
+        # 2. Aplicar Posicionamiento Estático o IA
+        if override_gz is not None:
+            z_mm_calibrated = override_gz
+        else:
+            # IA / Calibración Normal
+            depth_factor = self.config['control_params'].get('depth_calibration_factor', 1.0)
+            depth_bias = self.config['control_params'].get('depth_bias_mm', 0.0)
+            z_mm_calibrated = (z_mm * depth_factor) + depth_bias
         
         #3. Proyectar Z (Normalizado al límite del horno)
         max_z = self.config['control_params'].get('max_depth_limit_mm', 2000.0)
@@ -193,6 +195,21 @@ class ChalkMappingSystem:
             return 'PUERTA'
         return 'UNKNOWN'
 
+    def _get_resistor_zone(self, resistor):
+        """Retorna 'IZQ', 'CEN' o 'DER' basado en el ID."""
+        rid = resistor['id'].upper()
+        if rid.startswith('IZQ_'): return 'IZQ'
+        if rid.startswith('CEN_'): return 'CEN'
+        if rid.startswith('DER_'): return 'DER'
+        return 'GLOBAL'
+
+    def _get_chalk_zone(self, gx):
+        """Asigna una zona IZQ/CEN/DER a una coordenada X global (basado en config)."""
+        # Valores de corte basados en la estructura del horno (966, 1934 son los límites en config)
+        if gx < 966: return 'IZQ'
+        if gx < 1934: return 'CEN'
+        return 'DER'
+
     def _get_zone_name(self, z_range):
         """Obtiene el nombre legible de la zona (IZQ, CEN, DER)."""
         for r in self.config['resistors']:
@@ -216,19 +233,17 @@ class ChalkMappingSystem:
         self.global_state["last_decision"] = {"off_list": [], "status_msg": "Memoria reiniciada.", "extra_data": {}}
         return True
 
-    def determine_switches_to_off(self, chalks, reflections, camera_id="CAM_PILOTO"):
+    def determine_switches_to_off(self, chalks, reflections, camera_id="CAM_PILOTO", pos_mode="IA"):
         """
         Lógica de Control Refinada:
-        1. Fase Normal (600°C): Balanceo agresivo de zonas.
-        2. Fase Aproximación (540°C): Cuando todas las tizas están cerca, se baja el setpoint 
-           para evitar ráfagas térmicas y se busca el balanceo final.
-        3. Fase Enfriamiento (500°C): Arribo total -> Apagado controlado y rampa.
+        pos_mode: "IA", "HORIZONTAL", "VERTICAL"
         """
         off_list = set()
         params = self.config['control_params']
         final_thresh = params['final_threshold_mm']
         approach_thresh = params.get('approach_threshold_mm', 12.0)
         balance_tol = params['balance_tolerance_mm']
+        shutdown_empty = params.get('shutdown_untracked_zones', False)
         
         # Tiempos y Setpoints
         work_sp = params.get('work_setpoint', 600)
@@ -293,8 +308,17 @@ class ChalkMappingSystem:
                 avg_x_map = (c1['x_map'] + c2['x_map']) / 2.0
                 avg_z_mm_cam = (c1['z_mm'] + c2['z_mm']) / 2.0 # Distancia a cámara promedio (solo para mapeo Z)
                 
+                # DETERMINAR POSICIÓN Z SEGÚN REGLA ESTÁTICA
+                override_gz = None
+                if pos_mode == "HORIZONTAL":
+                    override_gz = 1150 # Regla 1: Pieza horizontal de puerta a puerta
+                elif pos_mode == "VERTICAL":
+                    # Regla 2: 780mm (frente) o 1500mm (centro/fondo)
+                    # Usamos el z_mm de cámara (cam distance) como pivote para decidir
+                    override_gz = 780 if avg_z_mm_cam < 1100 else 1500
+                
                 # Mapear al Horno Global
-                gx, gz = self.map_to_global(cam_id, avg_x_map, avg_z_mm_cam)
+                gx, gz = self.map_to_global(cam_id, avg_x_map, avg_z_mm_cam, override_gz=override_gz)
                 
                 # ENTIDAD LÓGICA
                 pair_entity = {
@@ -413,16 +437,22 @@ class ChalkMappingSystem:
         # Velocidad efectiva (solo si cae/positiva)
         eff_vel = max(0, max_velocity)
         
-        braking_dist = min_stop + (eff_vel * k_inertia)
+        braking_dist_global = min_stop + (eff_vel * k_inertia)
         
-        # LOGICA C: ACTUALIZACIÓN DE SETPOINT BASADO EN VELOCIDAD/DISTANCIA
-        # Si alguna tiza está dentro de su distancia de frenado -> APPROACH
-        should_brake = False
+        # 7.5 CÁLCULO DE FRENADO POR TIZA (Individual)
+        should_brake_global = False
         for c in global_chalks:
-            if c.get('ref_dist') is not None and c['ref_dist'] <= braking_dist:
-                should_brake = True
-                break
-
+            v_c = c.get('velocity_mm_s', 0.0)
+            eff_v_c = max(0, v_c)
+            # Distancia de frenado personalizada para esta tiza
+            c['personal_braking_dist'] = min_stop + (eff_v_c * k_inertia)
+            
+            if c.get('ref_dist') is not None:
+                if c['ref_dist'] <= c['personal_braking_dist']:
+                    c['needs_local_brake'] = True
+                    should_brake_global = True
+                else:
+                    c['needs_local_brake'] = False
         
         diff_global = 0
         is_globally_balanced = True
@@ -435,7 +465,7 @@ class ChalkMappingSystem:
         now = time.time()
         
         if all_arrived:
-            # --- MODO ENFRIAMIENTO (RAMPA FINAL 500°C) ---
+            # ... (enfriamiento logic stays same)
             if not self.cooling_mode:
                 self.cooling_mode = True
                 self.cooling_start_time = now
@@ -456,7 +486,7 @@ class ChalkMappingSystem:
         self.cooling_start_time = None
         
         # LÓGICA DE SETPOINT DINÁMICO (Predicción + Aproximación)
-        if should_brake:
+        if should_brake_global:
             self.current_setpoint = approach_sp
             phase_name = f"FRENADO (v={max_velocity:.1f})"
         elif all_approaching:
@@ -470,23 +500,60 @@ class ChalkMappingSystem:
         status_reports = []
         
         for r in self.config['resistors']:
-            # Tizas que afectan a esta resistencia (Influencia Espacial 2D)
-            zone_chalks = [c for c in global_chalks 
+            r_zone = self._get_resistor_zone(r)
+            rtype = self._classify_resistor_type(r)
+
+            # 1. Tizas que afectan a esta resistencia: 
+            # Prioridad A: Tizas FÍSICAMENTE encima (Precisión)
+            direct_chalks = [c for c in global_chalks 
                            if r['x_range'][0] <= c['gx'] <= r['x_range'][1] 
                            and r['z_range'][0] <= c['gz'] <= r['z_range'][1]]
-            rtype = self._classify_resistor_type(r)
             
-            if not zone_chalks:
+            # Prioridad B: Tizas en la misma ZONA funcional (IZQ/CEN/DER)
+            # (Crucial para Puertas y zonas donde la tiza no cae exactamente encima del resistor)
+            functional_chalks = [c for c in global_chalks if self._get_chalk_zone(c['gx']) == r_zone]
+            
+            # Decisión: Si no hay tizas directamente encima, usamos las de su zona funcional
+            target_chalks = direct_chalks if direct_chalks else functional_chalks
+            has_chalks = len(target_chalks) > 0
+            
+            if not has_chalks:
                 if rtype == 'TECHO': status_reports.append(f"{r['id'].replace('TECHO_','')}: -")
                 continue
 
-            z_dist = min(c['ref_dist'] for c in zone_chalks if c['ref_dist'] is not None) if any(c['ref_dist'] is not None for c in zone_chalks) else 9999
+            z_dist = min(c['ref_dist'] for c in target_chalks if c['ref_dist'] is not None) if any(c['ref_dist'] is not None for c in target_chalks) else 9999
             
             # REGLAS DE APAGADO:
             # A. Arribo local (Punto 6)
             if z_dist <= final_thresh:
                 off_list.add(r['name'])
+                
+                # REGLA DE VECINDAD POR ARRIBO (Propagación del apagado):
+                # Si esta resistencia llegó, apagar vecinos que NO tengan sus propias tizas activas
+                for r_adj in self.config['resistors']:
+                    if r_adj['name'] == r['name']: continue
+                    cx1, cz1 = (r['x_range'][0]+r['x_range'][1])/2, (r['z_range'][0]+r['z_range'][1])/2
+                    cx2, cz2 = (r_adj['x_range'][0]+r_adj['x_range'][1])/2, (r_adj['z_range'][0]+r_adj['z_range'][1])/2
+                    dist_geo = ((cx1-cx2)**2 + (cz1-cz2)**2)**0.5
+                    
+                    if dist_geo < 600:
+                        adj_zone = self._get_resistor_zone(r_adj)
+                        adj_has_chalks = any(c for c in global_chalks 
+                                             if (r_adj['x_range'][0] <= c['gx'] <= r_adj['x_range'][1] 
+                                                 and r_adj['z_range'][0] <= c['gz'] <= r_adj['z_range'][1])
+                                             or self._get_chalk_zone(c['gx']) == adj_zone)
+                        
+                        if not adj_has_chalks:
+                            off_list.add(r_adj['name'])
+
                 if rtype == 'TECHO': status_reports.append(f"{r['id'].replace('TECHO_','')}: FIN")
+                continue
+
+            # B. Frenado Predictivo LOCAL (Nuevo - Sugerencia Usuario)
+            # Si las tizas de esta zona están bajando muy rápido, apagar individualmente para desacelerar
+            if any(c.get('needs_local_brake') for c in target_chalks):
+                off_list.add(r['name'])
+                if rtype == 'TECHO': status_reports.append(f"{r['id'].replace('TECHO_','')}: BRAKE")
                 continue
 
             # B. Flotado a 540C (Llegando a la meta balanceados) - Punto 7
