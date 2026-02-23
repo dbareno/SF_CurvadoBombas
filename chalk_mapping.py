@@ -251,13 +251,12 @@ class ChalkMappingSystem:
         cool_sp = params.get('cooling_setpoint', 500)
         delay = params.get('cooling_delay_s', 5)
 
-        # Ayuda para estados de resistencias
-        def get_res_state(off_set):
-            res = []
-            for r in self.config['resistors']:
-                state = "OFF" if r['name'] in off_set else "ON"
-                res.append(f"{r['id']}: {state}")
-            return " | ".join(res)
+        # Mapa de estados detallados para el reporte
+        detailed_statuses = {r['id']: "-" for r in self.config['resistors']}
+
+        # Ayuda para estados de resistencias (Para el grid del frontend)
+        def get_res_state_string():
+            return " | ".join([f"{rid}: {state}" for rid, state in detailed_statuses.items()])
 
         import time
         # 1. ACTUALIZAR MEMORIA SENSORIAL (Punto 5: Visión Panorama)
@@ -521,6 +520,7 @@ class ChalkMappingSystem:
             r_label = r['id'].replace('TECHO_','').replace('PUERTA_','P.').replace('FRENTE_','F.').replace('FONDO_','B.')
 
             if not has_chalks:
+                detailed_statuses[r['id']] = "-"
                 status_reports.append(f"{r_label}: -")
                 continue
 
@@ -550,17 +550,20 @@ class ChalkMappingSystem:
                             off_list.add(r_adj['name'])
 
                 status_reports.append(f"{r_label}: FIN")
+                detailed_statuses[r['id']] = "FIN"
                 continue
 
             # B. Frenado Predictivo LOCAL
             if any(c.get('needs_local_brake') for c in target_chalks):
                 off_list.add(r['name'])
                 status_reports.append(f"{r_label}: BRAKE")
+                detailed_statuses[r['id']] = "BRAKE"
                 continue
 
             # B. Flotado a 540C (Llegando a la meta balanceados)
             if all_approaching and is_globally_balanced:
                 status_reports.append(f"{r_label}: FLOAT")
+                detailed_statuses[r['id']] = "FLOAT"
                 continue
 
             # C. Balanceo Agresivo y Adyacencias
@@ -578,12 +581,14 @@ class ChalkMappingSystem:
                             off_list.add(r_adj['name'])
 
                 status_reports.append(f"{r_label}: OFF")
+                detailed_statuses[r['id']] = "OFF"
                 continue
             
             status_reports.append(f"{r_label}: OK")
+            detailed_statuses[r['id']] = "OK"
 
         final_msg = f"{phase_name} ({self.current_setpoint}C) | " + " | ".join(status_reports)
-        return sorted(list(off_list)), f"{final_msg}\n{get_res_state(off_list)}", global_chalks, {'target_setpoint': self.current_setpoint, 'cooling_mode': False}
+        return sorted(list(off_list)), f"{final_msg}\n{get_res_state_string()}", global_chalks, {'target_setpoint': self.current_setpoint, 'cooling_mode': False}
 
     def visualize_oven_map(self, global_chalks):
         """Muestra la ubicación de las tizas en el mapa global del horno."""
