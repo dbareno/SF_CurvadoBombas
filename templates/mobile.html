@@ -151,6 +151,18 @@
             border: 1px solid #ff4757;
         }
 
+        .status-brake {
+            background: rgba(255, 165, 2, 0.2);
+            color: #ffa502;
+            border: 1px solid #ffa502;
+        }
+
+        .status-float {
+            background: rgba(255, 255, 0, 0.2);
+            color: #ffff00;
+            border: 1px solid #ffff00;
+        }
+
         .dist-info {
             font-size: 0.9em;
             color: #ffa502;
@@ -642,7 +654,8 @@
 
                             const statusParts = data.message.split('\n')[1].split(' | ');
                             statusParts.forEach(part => {
-                                const [name, state] = part.split(': ');
+                                const [name, stateRaw] = part.split(': ');
+                                const state = stateRaw ? stateRaw.trim().toUpperCase() : '';
 
                                 const card = document.createElement('div');
                                 card.className = 'status-card';
@@ -652,8 +665,25 @@
                                 label.innerText = name;
 
                                 const badge = document.createElement('span');
-                                badge.className = 'status-badge ' + (state.trim() === 'ON' ? 'status-on' : 'status-off');
-                                badge.innerText = state.toUpperCase();
+                                badge.className = 'status-badge';
+
+                                // Color semafórico avanzado
+                                if (state === 'BRAKE') {
+                                    badge.classList.add('status-brake');
+                                    badge.innerText = 'OFF [PRED]';
+                                } else if (state === 'FLOAT') {
+                                    badge.classList.add('status-float');
+                                    badge.innerText = 'ON [PRED]';
+                                } else if (state === 'FIN' || state === 'OFF') {
+                                    badge.classList.add('status-off');
+                                    badge.innerText = state === 'FIN' ? 'META' : 'OFF';
+                                } else if (state === 'OK' || state === 'ON') {
+                                    badge.classList.add('status-on');
+                                    badge.innerText = 'ON';
+                                } else {
+                                    badge.classList.add('status-on');
+                                    badge.innerText = state || '-';
+                                }
 
                                 card.appendChild(label);
                                 card.appendChild(badge);
