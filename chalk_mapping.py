@@ -38,7 +38,7 @@ class ChalkMappingSystem:
         #2. Inicializar Analizador
         if method == 'roboflow':
             api_key = api_key or os.environ.get("ROBOFLOW_API_KEY", "YOUR_API_KEY")
-            self.analyzer = RoboflowAnalyzer(api_key=api_key, model_id="horno2/6")
+            self.analyzer = RoboflowAnalyzer(api_key=api_key, model_id="horno2/7")
         else:
             self.analyzer = ContourAnalyzer()
             
@@ -517,8 +517,11 @@ class ChalkMappingSystem:
             target_chalks = direct_chalks if direct_chalks else functional_chalks
             has_chalks = len(target_chalks) > 0
             
+            # Nombre corto para el reporte
+            r_label = r['id'].replace('TECHO_','').replace('PUERTA_','P.').replace('FRENTE_','F.').replace('FONDO_','B.')
+
             if not has_chalks:
-                if rtype == 'TECHO': status_reports.append(f"{r['id'].replace('TECHO_','')}: -")
+                status_reports.append(f"{r_label}: -")
                 continue
 
             z_dist = min(c['ref_dist'] for c in target_chalks if c['ref_dist'] is not None) if any(c['ref_dist'] is not None for c in target_chalks) else 9999
@@ -546,42 +549,38 @@ class ChalkMappingSystem:
                         if not adj_has_chalks:
                             off_list.add(r_adj['name'])
 
-                if rtype == 'TECHO': status_reports.append(f"{r['id'].replace('TECHO_','')}: FIN")
+                status_reports.append(f"{r_label}: FIN")
                 continue
 
-            # B. Frenado Predictivo LOCAL (Nuevo - Sugerencia Usuario)
-            # Si las tizas de esta zona están bajando muy rápido, apagar individualmente para desacelerar
+            # B. Frenado Predictivo LOCAL
             if any(c.get('needs_local_brake') for c in target_chalks):
                 off_list.add(r['name'])
-                if rtype == 'TECHO': status_reports.append(f"{r['id'].replace('TECHO_','')}: BRAKE")
+                status_reports.append(f"{r_label}: BRAKE")
                 continue
 
-            # B. Flotado a 540C (Llegando a la meta balanceados) - Punto 7
+            # B. Flotado a 540C (Llegando a la meta balanceados)
             if all_approaching and is_globally_balanced:
-                # Todo ON a 540C para estabilizar
-                if rtype == 'TECHO': status_reports.append(f"{r['id'].replace('TECHO_','')}: FLOAT")
+                status_reports.append(f"{r_label}: FLOAT")
                 continue
 
-            # C. Balanceo Agresivo y Adyacencias (Punto 4)
+            # C. Balanceo Agresivo y Adyacencias
             is_fastest_area = (z_dist == min(zone_min_dist.values())) if zone_min_dist else False
             
             if not is_globally_balanced and is_fastest_area:
                 off_list.add(r['name'])
                 
-                # REGLA DE ADYACENCIA (Punto 4): Si el desbalance es crítico (>1.5x tol), apagar vecinos térmicos
                 if diff_global > (balance_tol * 1.5):
                     for r_adj in self.config['resistors']:
-                        # Distancia de centros en el plano X-Z
                         cx1, cz1 = (r['x_range'][0]+r['x_range'][1])/2, (r['z_range'][0]+r['z_range'][1])/2
                         cx2, cz2 = (r_adj['x_range'][0]+r_adj['x_range'][1])/2, (r_adj['z_range'][0]+r_adj['z_range'][1])/2
                         dist_geo = ((cx1-cx2)**2 + (cz1-cz2)**2)**0.5
-                        if dist_geo < 600: # Apagar todo en un radio de 60cm
+                        if dist_geo < 600:
                             off_list.add(r_adj['name'])
 
-                if rtype == 'TECHO': status_reports.append(f"{r['id'].replace('TECHO_','')}: OFF")
+                status_reports.append(f"{r_label}: OFF")
                 continue
             
-            if rtype == 'TECHO': status_reports.append(f"{r['id'].replace('TECHO_','')}: OK")
+            status_reports.append(f"{r_label}: OK")
 
         final_msg = f"{phase_name} ({self.current_setpoint}C) | " + " | ".join(status_reports)
         return sorted(list(off_list)), f"{final_msg}\n{get_res_state(off_list)}", global_chalks, {'target_setpoint': self.current_setpoint, 'cooling_mode': False}
