@@ -281,10 +281,21 @@ class BaseAnalyzer:
                         if d_val > 0: consts.append(dist_mm_width * d_val) if is_metric else consts.append(dist_mm_width / d_val)
                     if consts: avg_const = np.median(consts)
             elif self.use_background_anchoring:
-                center_val = self._get_depth_average(w_map//2, h_map//2, window=10)
-                if center_val > 0:
-                    avg_const = (base_z / center_val) if is_metric else (base_z * center_val)
-                    print(f"--- ANCLAJE AL FONDO ACTIVO (Pivote: {base_z}mm) ---")
+                # El usuario quiere que el punto más lejano sea el fondo del horno (max_depth_limit_mm)
+                valid_vals = self.depth_map[self.depth_map > 0]
+                if valid_vals.size > 0:
+                    if is_metric:
+                        # Proporcional: El valor MÁXIMO es el más lejano (fondo)
+                        max_val = np.max(valid_vals)
+                        avg_const = self.max_depth_limit_mm / max_val
+                    else:
+                        # Inverso: El valor MÍNIMO es el más lejano (fondo)
+                        min_val = np.min(valid_vals)
+                        avg_const = self.max_depth_limit_mm * min_val
+                    
+                    print(f"--- ANCLAJE AL FONDO ACTIVO (Pivote Fondo={self.max_depth_limit_mm}mm) ---")
+                else:
+                    avg_const = None
 
         for det in self.detections:
             cnt = det.get('contour')
