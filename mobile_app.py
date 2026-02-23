@@ -168,6 +168,10 @@ def analyze():
             #2. Actualizar calibración del mapeador global (Para esta ejecución)
             chalk_mapper.config['control_params']['depth_calibration_factor'] = d_factor
             chalk_mapper.config['control_params']['depth_bias_mm'] = d_bias
+            chalk_mapper.config['control_params']['shutdown_untracked_zones'] = data.get('shutdown_untracked', False)
+            
+            # Modo de Posicionamiento Estático (Reglas de Cliente)
+            pos_mode = data.get('pos_mode', 'IA') # IA, HORIZONTAL, VERTICAL
             
         except Exception as e:
             print(f"Error parseando parametros: {e}")
@@ -227,7 +231,9 @@ def analyze():
                         })
     
                 #Determinación de resistencias a apagar usando lógica de balanceo y arribo
-                off_switches, status_msg, global_chalks, extra_data = chalk_mapper.determine_switches_to_off(chalks_data, reflections_data, camera_id=camera_id)
+                off_switches, status_msg, global_chalks, extra_data = chalk_mapper.determine_switches_to_off(
+                    chalks_data, reflections_data, camera_id=camera_id, pos_mode=pos_mode
+                )
                 msg = status_msg
                 target_setpoint = extra_data.get('target_setpoint', 600)
                 # Si el analyzer sugiere control predictivo, sobreescribir
