@@ -35,7 +35,8 @@ class DepthEstimator:
         """
         self.device = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
         self.model_type = model_type
-        self.is_metric = False # Depth Anything V2 estándar es relativo
+        # Depth Anything V2 en su implementación de Transformers/HF suele ser proporcional a la profundidad
+        self.is_metric = True 
         
         print(f"--- Inicializando Depth Anything V2 ({model_type}) en {self.device} ---")
         

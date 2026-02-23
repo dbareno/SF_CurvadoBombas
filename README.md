@@ -3,23 +3,26 @@ Sistema inteligente de control para el proceso de curvado de bombas en hornos. U
 
 ## Características Principales
 - **Análisis Progresivo**: Detección de tizas de tiza mediante modelos de Roboflow o procesamiento de imagen tradicional.
-- **Estimación de Profundidad (3D)**: Integración con MiDaS para calcular la ubicación espacial de la pieza sin necesidad de cámaras con sensores de profundidad.
-- **Lógica de Balanceo del curvado**: 
-    - Compara el descenso entre las tizas del de los laterales de la pieza para cargues de parabrisas unicos y a lo largo del horno.
-    - Ajusta estados de resistencias (Encendido/Apagado) para asegurar un descenso al unísono de ambas tizas de los extremos.
-    - Umbral de arribo configurable (por defecto 5.0mm) para finalización de proceso.
-- **Escalabilidad Multicámara**: Soporte para múltiples ventanas de visión proyectadas a un mapa global del horno.
-- **Dashboard Móvil**: Interfaz optimizada para celulares con reporte de estados en cuadrícula 3x3 y tabla técnica de validación.
+- **Estimación de Profundidad Híbrida**: 
+    - Integración con **MiDaS (Depth Anything V2)** para cálculo 3D dinámico.
+    - **Reglas Estáticas (LWIR)**: Modos específicos para cámaras térmicas (Horizontal 1150mm / Vertical 780-1500mm) para asegurar precisión total sin depender de la IA.
+- **Lógica de Control Predictiva**: 
+    - Cálculo de **Velocidad de Descenso** individual por pareja de tizas.
+    - **Frenado Local**: Apagado preventivo de resistencias basado en velocidad e inercia térmica.
+    - **Propagación por Vecindad**: Apagado de zonas vacías colindantes cuando una pieza llega a su meta.
+- **Escalabilidad Multicámara**: Soporte para múltiples ventanas de visión con IDs globales únicos (`CAM_IZQ_P1`, etc.).
+- **Dashboard Móvil**: Interfaz optimizada con visualización de velocidad en tiempo real y mapa global 2D interactivo.
 
 ## Flujo de Funcionamiento (The Pipeline)
 El sistema opera en un ciclo de 4 etapas clave para asegurar un curvado perfecto:
 
 ### 1. Captura e Inteligencia Espacial
 * **Visión Artificial**: Identificación de tizas mediante Roboflow (v5) o algoritmos de contornos.
-* **Profundidad IA (Core 3D)**: Generación de coordenadas **Z** dinámicas. El sistema permite tres modos de calibración:
-    - **Fixed Depth**: Distancia constante configurada manualmente.
-    - **Auto-Calibration**: Uso de una tiza física de ancho conocido (`reference_width_mm`) para escalar automáticamente el universo 3D.
-    - **Background Anchoring**: Anclaje del mapa de profundidad al centro de la imagen para correcciones automáticas de perspectiva.
+* **Profundidad y Posicionamiento**: Permite tres modos de operación:
+    - **IA / Auto-Calibration**: Uso de MiDaS y anclaje de fondo para profundidad dinámica.
+    - **Regla HORIZONTAL**: Fuerza la posición a 1150mm (meta de puerta a puerta).
+    - **Regla VERTICAL**: Clasifica automáticamente tizas a 780mm (frente) o 1500mm (fondo).
+* **ID Global**: Cada pareja detectada recibe un ID único por cámara (ej. `CAM_DER_P1`) para seguimiento persistente.
 
 ### 2. Análisis de Reflejos 
 * **Triangulación**: El sistema empareja cada tiza con su reflejo en el vidrio.
@@ -32,14 +35,15 @@ El sistema opera en un ciclo de 4 etapas clave para asegurar un curvado perfecto
 ### 4. Lógica de Control y "Cerebro" del Horno
 El sistema toma decisiones dinámicas basadas en el estado global (fusionando datos de todas las cámaras):
 
-1.  **Estado Global Persistente**: El sistema recuerda la última posición vista por cada cámara. Esto permite que el operario tome fotos en secuencia (Izquierda -> Centro -> Derecha) y el sistema construya un panorama 2D total del horno.
-2.  **Gestión de Inicio Inteligente**: Si se detectan tizas pero no hay reflejos aún (inicio de curva), el sistema mantiene el setpoint máximo (600°C) y todas las resistencias ON para asegurar el calentamiento.
-3.  **Fases de Temperatura**:
-    *   **TRABAJO (600°C)**: Calor máximo para iniciar el descenso.
-    *   **APROXIMACIÓN / FLOTADO (540°C)**: Cuando el vidrio está cerca de su forma final, el sistema baja suavemente la temperatura para estabilizarlo y evitar que el enfriamiento brusco recupere la forma (memoria del vidrio).
-    *   **ARRIBO / ENFRIAMIENTO (500°C)**: Una vez alcanzada la meta, se activa una rampa de enfriamiento controlada.
-4.  **Regla de Adyacencia Térmica**: Si una zona baja demasiado rápido, el sistema no solo apaga la resistencia superior, sino que apaga las resistencias en un radio de 60cm para crear un "vacío térmico" efectivo y nivelar la pieza.
-5.  **Balanceo 2D Real**: Las decisiones de ON/OFF ahora filtran tizas por coordenadas X y Z, influyendo solo en las resistencias donde la tiza tiene impacto físico directo según el mapa del horno.
+1.  **Estado Global Persistente**: El sistema recuerda la última posición vista por cada cámara mediante una **Memoria Rodante**.
+2.  **Cálculo de Velocidad**: Al comparar capturas en el tiempo (ej. 2-4 minutos), el sistema mide la velocidad exacta de aproximación de la pieza.
+3.  **Frenado Predictivo Individual**: Si una zona baja muy rápido, sus resistencias se apagan antes de llegar a la meta (`BRAKE`) para compensar la inercia térmica.
+4.  **Propagación de Apagado por Vecindad**: Cuando una pieza llega a la meta, las resistencias vecinas que estén vacías se apagan automáticamente para detener el avance térmico lateral.
+5.  **Fases de Temperatura**:
+    *   **TRABAJO (600°C)**: Calor máximo.
+    *   **APROXIMACIÓN (540°C)**: Disminución preventiva al detectar cercanía o velocidad alta.
+    *   **ARRIBO (500°C) / ENFRIAMIENTO**: Rampa final de estabilización.
+6.  **Zonas Funcionales**: Resistencias especiales (Puertas, Frentes, Fondos) siguen el comportamiento de su zona (IZQ, CEN, DER) aunque no tengan tizas directamente encima.
 
 ## Estructura del Proyecto
 - `mobile_app.py`: Servidor Flask principal optimizado para acceso móvil (Puerto 5500). Gestiona modos de Tizas y Resistencias.

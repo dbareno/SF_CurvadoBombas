@@ -151,6 +151,18 @@
             border: 1px solid #ff4757;
         }
 
+        .status-brake {
+            background: rgba(255, 165, 2, 0.2);
+            color: #ffa502;
+            border: 1px solid #ffa502;
+        }
+
+        .status-float {
+            background: rgba(255, 255, 0, 0.2);
+            color: #ffff00;
+            border: 1px solid #ffff00;
+        }
+
         .dist-info {
             font-size: 0.9em;
             color: #ffa502;
@@ -240,11 +252,16 @@
 
 <body>
 
-    <h2>Escáner de Distancia</h2>
-
     <div class="camera-container">
         <video id="video" autoplay playsinline></video>
         <canvas id="snapshot"></canvas>
+    </div>
+
+    <div class="controls" style="display: flex; gap: 10px;">
+        <button class="btn-capture" style="flex: 2;" onclick="captureAndAnalyze()">CAPTURAR & ANALIZAR</button>
+        <button class="btn-clear"
+            style="flex: 1; background: #ff4757; color: #fff; border: none; border-radius: 8px; font-weight: bold; cursor: pointer;"
+            onclick="resetMapping()">LIMPIAR MAPA</button>
     </div>
 
     <div class="controls-mode">
@@ -315,6 +332,23 @@
                 <span>Profundidad Fija (Ignorar IA):</span>
                 <input type="checkbox" id="useFixedDepth" style="width: 20px; height: 20px; cursor: pointer;">
             </label>
+
+            <label
+                style="display: flex; justify-content: space-between; align-items: center; color: #ffa502; border-top: 1px solid #444; padding-top: 10px;">
+                <span>Regla Posición:</span>
+                <select id="posModeSelect"
+                    style="width: 120px; padding: 5px; background: #000; color: #ffa502; border: 1px solid #ffa502; border-radius: 5px; font-weight: bold;">
+                    <option value="IA">IA (Automática)</option>
+                    <option value="HORIZONTAL">Horizontal (1150mm)</option>
+                    <option value="VERTICAL">Vertical (780/1500mm)</option>
+                </select>
+            </label>
+            <label
+                style="display: flex; justify-content: space-between; align-items: center; color: #ff4757; margin-bottom: 5px;">
+                <span style="font-size: 0.85em;">Propagación de Apagado (Vecinos)</span>
+                <input type="checkbox" id="shutdownUntracked" checked
+                    style="width: 18px; height: 18px; cursor: pointer;">
+            </label>
             <label style="display: flex; justify-content: space-between; align-items: center;">
                 <span>Simular Cámara:</span>
                 <select id="cameraSelect"
@@ -359,13 +393,6 @@
         </div>
     </details>
 
-    <div class="controls" style="display: flex; gap: 10px;">
-        <button class="btn-capture" style="flex: 2;" onclick="captureAndAnalyze()">CAPTURAR & ANALIZAR</button>
-        <button class="btn-clear"
-            style="flex: 1; background: #ff4757; color: #fff; border: none; border-radius: 8px; font-weight: bold; cursor: pointer;"
-            onclick="resetMapping()">LIMPIAR MAPA</button>
-    </div>
-
     <div class="result-container">
         <h3>Resultado:</h3>
         <img id="resultImg" alt="Processed Image">
@@ -391,8 +418,9 @@
             <table class="data-table">
                 <thead>
                     <tr>
-                        <th>Par Tiza</th>
+                        <th>Tiza / Par</th>
                         <th>Distancia (mm)</th>
+                        <th>Velocidad (mm/s)</th>
                         <th>Estado</th>
                     </tr>
                 </thead>
@@ -587,7 +615,9 @@
                     camera_id: document.getElementById('cameraSelect').value,
                     view_depth: document.getElementById('viewDepthCheck').checked,
                     use_bg_anchor: document.getElementById('useBgAnchor').checked,
-                    use_fixed_depth: document.getElementById('useFixedDepth').checked
+                    use_fixed_depth: document.getElementById('useFixedDepth').checked,
+                    pos_mode: document.getElementById('posModeSelect').value,
+                    shutdown_untracked: document.getElementById('shutdownUntracked').checked
                 })
             })
                 .then(response => response.json())
@@ -624,7 +654,8 @@
 
                             const statusParts = data.message.split('\n')[1].split(' | ');
                             statusParts.forEach(part => {
-                                const [name, state] = part.split(': ');
+                                const [name, stateRaw] = part.split(': ');
+                                const state = stateRaw ? stateRaw.trim().toUpperCase() : '';
 
                                 const card = document.createElement('div');
                                 card.className = 'status-card';
@@ -634,8 +665,25 @@
                                 label.innerText = name;
 
                                 const badge = document.createElement('span');
-                                badge.className = 'status-badge ' + (state.trim() === 'Encendido' ? 'status-on' : 'status-off');
-                                badge.innerText = state.toUpperCase();
+                                badge.className = 'status-badge';
+
+                                // Color semafórico avanzado
+                                if (state === 'BRAKE') {
+                                    badge.classList.add('status-brake');
+                                    badge.innerText = 'OFF [PRED]';
+                                } else if (state === 'FLOAT') {
+                                    badge.classList.add('status-float');
+                                    badge.innerText = 'ON [PRED]';
+                                } else if (state === 'FIN' || state === 'OFF') {
+                                    badge.classList.add('status-off');
+                                    badge.innerText = state === 'FIN' ? 'META' : 'OFF';
+                                } else if (state === 'OK' || state === 'ON') {
+                                    badge.classList.add('status-on');
+                                    badge.innerText = 'ON';
+                                } else {
+                                    badge.classList.add('status-on');
+                                    badge.innerText = state || '-';
+                                }
 
                                 card.appendChild(label);
                                 card.appendChild(badge);
@@ -654,36 +702,62 @@
                         const distTableContainer = document.getElementById('distanceTableContainer');
                         const distTableBody = document.getElementById('distanceTableBody');
                         distTableBody.innerHTML = '';
+                        let hasTableData = false;
 
-                        if (data.reflections && data.reflections.length > 0) {
-                            distTableContainer.style.display = 'block';
-                            data.reflections.forEach((ref, index) => {
+                        if (data.global_chalks && data.global_chalks.length > 0) {
+                            // Use Smart Global Data (includes Velocity)
+                            data.global_chalks.forEach((chalk) => {
+                                if (chalk.ref_dist == null) return; // Skip if no reflection
+
                                 const row = document.createElement('tr');
 
-                                // Chalk Pair info
-                                const cellPair = document.createElement('td');
-                                cellPair.innerText = `Par ${index + 1} (T${ref.pair[0] + 1}-T${ref.pair[1] + 1})`;
+                                // ID
+                                const cellName = document.createElement('td');
+                                cellName.innerText = `Tiza ${chalk.id}`;
 
-                                // Distance info
+                                // Distance
                                 const cellDist = document.createElement('td');
                                 cellDist.className = 'dist-highlight';
-                                cellDist.innerText = `${ref.dist_mm.toFixed(1)} mm`;
+                                cellDist.innerText = `${chalk.ref_dist.toFixed(1)} mm`;
 
-                                // Safety/Threshold status
+                                // Velocity
+                                const cellVel = document.createElement('td');
+                                const vel = chalk.velocity_mm_s || 0.0;
+                                cellVel.innerText = `${vel.toFixed(2)}`;
+                                if (vel > 0.5) cellVel.style.color = '#ffa502'; // Highlight speed
+
+                                // Status
                                 const cellStatus = document.createElement('td');
-                                const isCritical = ref.dist_mm <= 5.0; // Arrival threshold
+                                const isCritical = chalk.ref_dist <= 5.0;
                                 cellStatus.innerHTML = isCritical ?
-                                    '<span style="color: #ff4757;">● CRÍTICO</span>' :
+                                    '<span style="color: #ff4757;">● <5mm</span>' :
                                     '<span style="color: #2ed573;">● OK</span>';
 
-                                row.appendChild(cellPair);
+                                row.appendChild(cellName);
                                 row.appendChild(cellDist);
+                                row.appendChild(cellVel);
                                 row.appendChild(cellStatus);
                                 distTableBody.appendChild(row);
+                                hasTableData = true;
                             });
-                        } else {
-                            distTableContainer.style.display = 'none';
                         }
+
+                        // Fallback to raw reflections if no global chalks (e.g. single cam simple mode or global logic fail)
+                        if (!hasTableData && data.reflections && data.reflections.length > 0) {
+                            data.reflections.forEach((ref, index) => {
+                                const row = document.createElement('tr');
+                                row.innerHTML = `
+                                    <td>Par ${index + 1}</td>
+                                    <td class="dist-highlight">${ref.dist_mm.toFixed(1)} mm</td>
+                                    <td>-</td>
+                                    <td>${ref.dist_mm <= 5 ? '<span style="color:#ff4757">● CRIT</span>' : '<span style="color:#2ed573">● OK</span>'}</td>
+                                `;
+                                distTableBody.appendChild(row);
+                                hasTableData = true;
+                            });
+                        }
+
+                        distTableContainer.style.display = hasTableData ? 'block' : 'none';
 
                         if (data.off_switches && data.off_switches.length > 0) {
                             offContainer.style.display = 'block';
