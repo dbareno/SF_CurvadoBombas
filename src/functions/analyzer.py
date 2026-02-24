@@ -260,69 +260,52 @@ class BaseAnalyzer:
 
     def calibrate_with_depth_map(self, image_height_px):
         if not self.contours or not self.detections: return
-        base_z = self.cam_distance_mm
-        avg_const = None
+        
         h_map, w_map = (0, 0)
         is_metric = getattr(self.depth_engine, 'is_metric', False)
+        avg_const = None
 
         if self.depth_map is not None:
             h_map, w_map = self.depth_map.shape
-            if self.known_width_mm and self.known_width_mm > 0:
-                f_px = (self.cam_focal_length_mm * image_height_px) / self.cam_sensor_height_mm
-                if f_px > 0:
-                    consts = []
-                    for cnt in self.contours:
-                        _, _, w, _ = cv2.boundingRect(cnt)
-                        if w <= 0: continue
-                        dist_mm_width = (self.known_width_mm * f_px) / w
-                        cx, cy = self._get_contour_center(cnt)
-                        cx, cy = max(0, min(w_map-1, cx)), max(0, min(h_map-1, cy))
-                        d_val = self.depth_map[cy, cx]
-                        if d_val > 0: consts.append(dist_mm_width * d_val) if is_metric else consts.append(dist_mm_width / d_val)
-                    if consts: avg_const = np.median(consts)
-            elif self.use_background_anchoring:
-                # El usuario quiere que el punto más lejano sea el fondo del horno (max_depth_limit_mm)
+            
+            if self.use_background_anchoring:
+                # MODO 1: AUTO-FONDO (Anclaje al fondo del horno)
+                # El punto más lejano detectado por la IA se mapea a los 2337mm (fondo del horno)
                 valid_vals = self.depth_map[self.depth_map > 0]
                 if valid_vals.size > 0:
                     if is_metric:
-                        # Proporcional: El valor MÁXIMO es el más lejano (fondo)
+                        # DepthAnything V2: Valor MÁXIMO es el más lejano
                         max_val = np.max(valid_vals)
                         avg_const = self.max_depth_limit_mm / max_val
                     else:
-                        # Inverso: El valor MÍNIMO es el más lejano (fondo)
+                        # Otros: Valor MÍNIMO es el más lejano
                         min_val = np.min(valid_vals)
                         avg_const = self.max_depth_limit_mm * min_val
                     
-                    print(f"--- ANCLAJE AL FONDO ACTIVO (Pivote Fondo={self.max_depth_limit_mm}mm) ---")
-                else:
-                    avg_const = None
-
+                    print(f"--- ANCLAJE AL FONDO OK (Fondo Ref: {self.max_depth_limit_mm}mm) ---")
+            
         for det in self.detections:
             cnt = det.get('contour')
             if cnt is None: continue
-            if self.known_width_mm and self.known_width_mm > 0:
-                _, _, w_px, _ = cv2.boundingRect(cnt)
-                f_px = (self.cam_focal_length_mm * image_height_px) / self.cam_sensor_height_mm
-                if w_px > 0 and f_px > 0:
-                    z_est = (self.known_width_mm * f_px) / w_px
-                    if self.depth_map is not None:
-                        local_val = self._get_depth_average(*self._get_contour_center(cnt))
-                        center_val = self._get_depth_average(w_map//2, h_map//2)
-                        if local_val > 0 and center_val > 0:
-                            z_est *= (local_val / center_val) if is_metric else (center_val / local_val)
-                    det['z_depth'] = (z_est * self.depth_factor) + self.depth_bias_mm
-                    continue
+            
+            # --- SELECCIÓN DE LÓGICA DE PROFUNDIDAD ---
+            
+            # MODO 2: PROFUNDIDAD FIJA (Manual)
             if self.use_fixed_depth:
-                det['z_depth'] = (base_z * self.depth_factor) + self.depth_bias_mm
+                det['z_depth'] = (self.cam_distance_mm * self.depth_factor) + self.depth_bias_mm
                 continue
-            if avg_const is not None:
+                
+            # MODO 1: AUTO-FONDO (Calculado arriba)
+            if self.use_background_anchoring and avg_const is not None:
                 cx, cy = self._get_contour_center(cnt)
                 val = self._get_depth_average(cx, cy)
                 if val > 0:
                     z_est = (val * avg_const) if is_metric else (avg_const / val)
                     det['z_depth'] = (z_est * self.depth_factor) + self.depth_bias_mm
                     continue
-            det['z_depth'] = (base_z * self.depth_factor) + self.depth_bias_mm
+
+            # FALLBACK: Si nada está activo o falla la IA, usar la distancia base
+            det['z_depth'] = (self.cam_distance_mm * self.depth_factor) + self.depth_bias_mm
 
     def get_depth_map_image(self, target_shape=None, original_image=None):
         return viz.visualize_depth_map(self.depth_map, target_shape, original_image)
