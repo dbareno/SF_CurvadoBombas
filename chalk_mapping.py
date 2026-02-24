@@ -253,6 +253,7 @@ class ChalkMappingSystem:
 
         # Mapa de estados detallados para el reporte
         detailed_statuses = {r['id']: "-" for r in self.config['resistors']}
+        RID_TO_NAME = {r['id']: r['name'] for r in self.config['resistors']}
 
         # Ayuda para estados de resistencias (Para el grid del frontend)
         def get_res_state_string():
@@ -381,7 +382,7 @@ class ChalkMappingSystem:
         if not all_chalks_unfiltered:
             self.current_setpoint = work_sp
             self.cooling_mode = False
-            return [], "ESPERANDO TIZAS...\n" + get_res_state(off_list), [], {'target_setpoint': work_sp}
+            return [], "ESPERANDO TIZAS...\n" + get_res_state_string(), [], {'target_setpoint': work_sp}
 
         # 3. LIMPIEZA DE DUPLICADOS (Punto 5 cont.)
         # Reducimos el umbral de duplicado a 50mm para que tizas cercanas no se borren entre sí
@@ -400,7 +401,7 @@ class ChalkMappingSystem:
         has_reflections = any(c['ref_dist'] is not None for c in global_chalks)
         if not has_reflections:
             self.current_setpoint = work_sp
-            return [], "INICIO | Calentando (Esperando Reflejos)\n" + get_res_state(off_list), global_chalks, {'target_setpoint': work_sp}
+            return [], "INICIO | Calentando (Esperando Reflejos)\n" + get_res_state_string(), global_chalks, {'target_setpoint': work_sp}
 
         # 5. EVALUACIÓN DE ESTADO GLOBAL
         all_arrived = all(c['ref_dist'] <= final_thresh for c in global_chalks if c['ref_dist'] is not None)
@@ -478,7 +479,11 @@ class ChalkMappingSystem:
                 off_list = set() # Todo ON para rampa a 500
                 status_msg = f"ARRIBO: RAMPA ACTIVA ({cool_sp}C)"
             
-            return sorted(list(off_list)), f"{status_msg}\n{get_res_state(off_list)}", global_chalks, {'target_setpoint': cool_sp, 'cooling_mode': True}
+            # Actualizar estados para el reporte
+            for rid in detailed_statuses:
+                detailed_statuses[rid] = "OFF" if RID_TO_NAME.get(rid) in off_list else "ON"
+            
+            return sorted(list(off_list)), f"{status_msg}\n{get_res_state_string()}", global_chalks, {'target_setpoint': cool_sp, 'cooling_mode': True}
 
         # No estamos en enfriamiento total
         self.cooling_mode = False
@@ -529,7 +534,8 @@ class ChalkMappingSystem:
             # REGLAS DE APAGADO:
             # A. Arribo local (Punto 6)
             if z_dist <= final_thresh:
-                off_list.add(r['name'])
+                # El usuario pide que FIN sea ON físicamente a 540C para proteger el vidrio.
+                # Ya NO se añade a off_list.
                 
                 # REGLA DE VECINDAD POR ARRIBO (Propagación del apagado):
                 # Si esta resistencia llegó, apagar vecinos que NO tengan sus propias tizas activas
@@ -548,6 +554,7 @@ class ChalkMappingSystem:
                         
                         if not adj_has_chalks:
                             off_list.add(r_adj['name'])
+                            detailed_statuses[r_adj['id']] = "PROPAGAC"
 
                 status_reports.append(f"{r_label}: FIN")
                 detailed_statuses[r['id']] = "FIN"
