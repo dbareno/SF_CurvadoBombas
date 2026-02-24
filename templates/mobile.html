@@ -497,6 +497,12 @@
             video.srcObject = stream;
             videoTrack = stream.getVideoTracks()[0];
 
+            // Evitar que el sistema autoenfoque al tocar la pantalla del video
+            video.addEventListener('click', (e) => {
+                e.preventDefault();
+                log("Toque en video detectado. Bloqueando autoenfoque del sistema.");
+            });
+
             // Detectar capacidades de foco
             setTimeout(checkFocusCapabilities, 1000); // Dar tiempo al track para inicializarse
 
@@ -531,13 +537,30 @@
 
         async function applyManualFocus(val) {
             if (!videoTrack) return;
-            document.getElementById('focusValText').innerText = `Dist: ${val}`;
-            document.getElementById('afBtn').style.background = '#ff4757';
-            document.getElementById('afBtn').innerText = 'AF: OFF';
+            const floatVal = parseFloat(val);
+            document.getElementById('focusValText').innerText = `Dist: ${floatVal.toFixed(2)}`;
+
+            const btn = document.getElementById('afBtn');
+            btn.style.background = '#ff4757';
+            btn.innerText = 'AF: OFF';
+
             try {
+                // Forzar modo manual y distancia en el mismo bloque advanced
                 await videoTrack.applyConstraints({
-                    advanced: [{ focusMode: 'manual', focusDistance: parseFloat(val) }]
+                    advanced: [{
+                        focusMode: 'manual',
+                        focusDistance: floatVal
+                    }]
                 });
+
+                // Verificar si se aplicó
+                const settings = videoTrack.getSettings();
+                if (settings.focusMode !== 'manual') {
+                    log("Aviso: El dispositivo no cambió a modo manual. Reintentando...");
+                    await videoTrack.applyConstraints({
+                        advanced: [{ focusMode: 'manual' }, { focusDistance: floatVal }]
+                    });
+                }
             } catch (e) {
                 log("Error aplicando foco: " + e);
             }
@@ -548,16 +571,22 @@
             const btn = document.getElementById('afBtn');
             try {
                 if (btn.innerText === 'AF: OFF') {
+                    log("Restaurando Autoenfoque Continuo...");
                     await videoTrack.applyConstraints({
                         advanced: [{ focusMode: 'continuous' }]
                     });
                     btn.style.background = '#2ed573';
                     btn.innerText = 'AF: ON';
                 } else {
+                    log("Cambiando a Foco Manual...");
                     applyManualFocus(document.getElementById('focusSlider').value);
                 }
             } catch (e) {
-                log("Error toggling AF: " + e);
+                log("Error al cambiar AF: " + e);
+                // Fallback: intentar modo 'single-shot' si 'continuous' falla
+                try {
+                    await videoTrack.applyConstraints({ advanced: [{ focusMode: 'single-shot' }] });
+                } catch (e2) { }
             }
         }
 
@@ -667,22 +696,22 @@
                                 const badge = document.createElement('span');
                                 badge.className = 'status-badge';
 
-                                // Color semafórico avanzado
-                                if (state === 'BRAKE') {
+                                // Mapeo de 4 Categorías Sugerido por el Usuario
+                                if (state === 'BRAKE' || state === 'PROPAGAC') {
                                     badge.classList.add('status-brake');
-                                    badge.innerText = 'OFF [PRED]';
+                                    badge.innerText = 'OFF PRED';
                                 } else if (state === 'FLOAT') {
                                     badge.classList.add('status-float');
-                                    badge.innerText = 'ON [PRED]';
-                                } else if (state === 'FIN' || state === 'OFF') {
+                                    badge.innerText = 'ON PRED';
+                                } else if (state === 'OFF') {
                                     badge.classList.add('status-off');
-                                    badge.innerText = state === 'FIN' ? 'META' : 'OFF';
-                                } else if (state === 'OK' || state === 'ON') {
+                                    badge.innerText = 'OFF';
+                                } else if (state === 'OK' || state === 'ON' || state === '-' || state === 'FIN' || state === 'META') {
                                     badge.classList.add('status-on');
                                     badge.innerText = 'ON';
                                 } else {
                                     badge.classList.add('status-on');
-                                    badge.innerText = state || '-';
+                                    badge.innerText = state || 'ON';
                                 }
 
                                 card.appendChild(label);
@@ -828,15 +857,17 @@
                 const z2 = normZ(r.z_range[1]);
                 const isOff = offSwitches.includes(r.name);
 
-                ctx.fillStyle = isOff ? 'rgba(255, 71, 87, 0.15)' : 'rgba(46, 213, 115, 0.05)';
+                // Colores Sincronizados con Categorías (ROJO para OFF/OFF PRED, VERDE para ON/ON PRED)
+                ctx.fillStyle = isOff ? 'rgba(255, 0, 0, 0.25)' : 'rgba(0, 255, 0, 0.1)';
                 ctx.fillRect(x1 + 2, z1 + 2, (x2 - x1) - 4, (z2 - z1) - 4);
 
-                ctx.strokeStyle = isOff ? '#ff4757' : '#2ed573';
-                ctx.setLineDash([2, 4]);
+                ctx.strokeStyle = isOff ? '#ff0000' : '#00ff00';
+                ctx.setLineDash(isOff ? [] : [2, 4]);
+                ctx.lineWidth = isOff ? 2 : 1;
                 ctx.strokeRect(x1 + 2, z1 + 2, (x2 - x1) - 4, (z2 - z1) - 4);
                 ctx.setLineDash([]);
 
-                ctx.fillStyle = isOff ? '#ff4757' : '#2ed573';
+                ctx.fillStyle = isOff ? '#ff4d4d' : '#2ed573';
                 ctx.font = '7px sans-serif';
                 ctx.textAlign = 'center';
                 ctx.fillText(r.id, x1 + (x2 - x1) / 2, z1 + (z2 - z1) / 2);
@@ -877,8 +908,9 @@
                 const z2 = normZ(r.z_range[1]) - 5;
                 const isOff = offSwitches.includes(r.name);
 
-                ctx.fillStyle = isOff ? 'rgba(255, 71, 87, 0.4)' : 'rgba(46, 213, 115, 0.15)';
-                ctx.strokeStyle = isOff ? '#ff4757' : '#2ed573';
+                // Colores Sincronizados: RED para cualquier tipo de OFF, GREEN para cualquier tipo de ON
+                ctx.fillStyle = isOff ? 'rgba(255, 0, 0, 0.6)' : 'rgba(0, 255, 0, 0.25)';
+                ctx.strokeStyle = isOff ? '#ff0000' : '#00ff00';
                 ctx.lineWidth = 2;
                 ctx.fillRect(x1, z1, x2 - x1, z2 - z1);
                 ctx.strokeRect(x1, z1, x2 - x1, z2 - z1);
