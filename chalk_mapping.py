@@ -60,6 +60,15 @@ class ChalkMappingSystem:
         self.cooling_mode = False
         self.cooling_start_time = None
         self.current_setpoint = self.config['control_params'].get('work_setpoint', 600)
+
+        # Sincronizar parámetros iniciales
+        self.analyzer.update_control_params(
+            thermal_inertia_constant=self.config['control_params'].get('thermal_inertia_constant', 0.5),
+            min_stop_distance_mm=self.config['control_params'].get('min_stop_distance_mm', 2.0),
+            work_setpoint=self.current_setpoint,
+            approach_setpoint=self.config['control_params'].get('approach_setpoint', 540),
+            min_recovery_velocity_mm_s=self.config['control_params'].get('min_recovery_velocity_mm_s', 0.1)
+        )
         
         # MEMORIA SENSOR (Punto 5): Almacena detecciones por cámara para tener visión completa
         import time
@@ -139,6 +148,15 @@ class ChalkMappingSystem:
         self.analyzer.set_reference_width(width_mm=ref_w)
         self.analyzer.depth_bias_mm = bias
         self.analyzer.depth_factor = depth_factor
+        
+        # Sincronizar parámetros de control predictivo
+        self.analyzer.update_control_params(
+            thermal_inertia_constant=p.get('thermal_inertia_constant', 0.5),
+            min_stop_distance_mm=p.get('min_stop_distance_mm', 2.0),
+            work_setpoint=p.get('work_setpoint', 600),
+            approach_setpoint=p.get('approach_setpoint', 540),
+            min_recovery_velocity_mm_s=p.get('min_recovery_velocity_mm_s', 0.1)
+        )
 
     def _get_camera_config(self, camera_id):
         """Ayuda para obtener la configuración de una cámara por su ID."""
@@ -233,10 +251,11 @@ class ChalkMappingSystem:
         self.global_state["last_decision"] = {"off_list": [], "status_msg": "Memoria reiniciada.", "extra_data": {}}
         return True
 
-    def determine_switches_to_off(self, chalks, reflections, camera_id="CAM_PILOTO", pos_mode="IA"):
+    def determine_switches_to_off(self, chalks, reflections, camera_id="CAM_PILOTO", pos_mode="IA", validation_dt=None):
         """
         Lógica de Control Refinada:
         pos_mode: "IA", "HORIZONTAL", "VERTICAL"
+        validation_dt: Tiempo manual en segundos para cálculo de velocidad
         """
         off_list = set()
         params = self.config['control_params']
@@ -336,7 +355,12 @@ class ChalkMappingSystem:
                 prev_cam_data = self.camera_history.get(cam_id)
                 if prev_cam_data:
                     current_time = self.global_state["cameras"][cam_id]["timestamp"]
-                    dt = current_time - prev_cam_data["timestamp"]
+                    
+                    # Priorizar validation_dt si el usuario seleccionó un intervalo manual
+                    if validation_dt is not None:
+                        dt = validation_dt
+                    else:
+                        dt = current_time - prev_cam_data["timestamp"]
                     
                     if dt > 0:
                         # Buscar pareja anterior por proximidad geometrica (el ID numérico puede cambiar si detecta menos tizas)
@@ -489,13 +513,30 @@ class ChalkMappingSystem:
         self.cooling_mode = False
         self.cooling_start_time = None
         
-        # LÓGICA DE SETPOINT DINÁMICO (Predicción + Aproximación)
-        if should_brake_global:
+        # LÓGICA DE SETPOINT DINÁMICO (Predicción + Aproximación + Recuperación)
+        min_v_rec = params.get('min_recovery_velocity_mm_s', 0.1)
+        avg_dist = sum(c['ref_dist'] for c in global_chalks if c['ref_dist'] is not None) / len([c for c in global_chalks if c['ref_dist'] is not None]) if any(c['ref_dist'] is not None for c in global_chalks) else 999
+        
+        # Caso A: El vidrio se detuvo o va muy lento -> Necesita impulso (600°C)
+        if avg_velocity < min_v_rec and not all_arrived:
+            self.current_setpoint = work_sp
+            # Si estamos a menos de 15mm, es un recalentamiento por bloqueo
+            if avg_dist < 15:
+                phase_name = f"RECALENTANDO (Stall @ {avg_dist:.1f}mm)"
+            else:
+                phase_name = f"IMPULSO (v={avg_velocity:.2f})"
+        
+        # Caso B: Velocidad normal/alta pero estamos en zona de frenado -> Bajar a 540°C
+        elif should_brake_global:
             self.current_setpoint = approach_sp
             phase_name = f"FRENADO (v={max_velocity:.1f})"
+        
+        # Caso C: A punto de llegar (Aproximación estándar)
         elif all_approaching:
             self.current_setpoint = approach_sp
             phase_name = "APROXIMACIÓN"
+        
+        # Caso D: Proceso normal de bajada
         else:
             self.current_setpoint = work_sp
             phase_name = "TRABAJO"
@@ -535,7 +576,15 @@ class ChalkMappingSystem:
             # A. Arribo local (Punto 6)
             if z_dist <= final_thresh:
                 # El usuario pide que FIN sea ON físicamente a 540C para proteger el vidrio.
-                # Ya NO se añade a off_list.
+                # PERO: Si estamos en RECALENTAMIENTO (Setpoint 600) para desbloquear otra zona, 
+                # es mejor apagar esta para no sobrecalentar lo que ya llegó.
+                if "RECALENTANDO" in phase_name:
+                    off_list.add(r['name'])
+                    status_reports.append(f"{r_label}: FIN-OFF")
+                    detailed_statuses[r['id']] = "FIN-OFF"
+                else:
+                    status_reports.append(f"{r_label}: FIN")
+                    detailed_statuses[r['id']] = "FIN"
                 
                 # REGLA DE VECINDAD POR ARRIBO (Propagación del apagado):
                 # Si esta resistencia llegó, apagar vecinos que NO tengan sus propias tizas activas

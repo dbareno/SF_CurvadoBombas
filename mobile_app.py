@@ -232,14 +232,13 @@ def analyze():
     
                 #Determinación de resistencias a apagar usando lógica de balanceo y arribo
                 off_switches, status_msg, global_chalks, extra_data = chalk_mapper.determine_switches_to_off(
-                    chalks_data, reflections_data, camera_id=camera_id, pos_mode=pos_mode
+                    chalks_data, reflections_data, camera_id=camera_id, pos_mode=pos_mode, validation_dt=validation_dt
                 )
                 msg = status_msg
                 target_setpoint = extra_data.get('target_setpoint', 600)
-                # Si el analyzer sugiere control predictivo, sobreescribir
-                if analyzer.recommended_setpoint != analyzer.work_setpoint:
-                    target_setpoint = analyzer.recommended_setpoint
-                    msg += f" [PREDICCIÓN: Baja Vel. Detectada. Setpoint -> {target_setpoint}]"
+                # El setpoint ya viene determinado por la lógica de chalk_mapper.determine_switches_to_off 
+                # incluyendo la nueva lógica de IMPULSO/FRENADO.
+                pass
 
                 cooling_mode = extra_data.get('cooling_mode', False)
         else:
