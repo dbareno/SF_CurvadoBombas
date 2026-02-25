@@ -63,6 +63,7 @@ class BaseAnalyzer:
         self.min_stop_distance_mm = 2.0
         self.approach_setpoint = 540
         self.work_setpoint = 600
+        self.min_recovery_velocity_mm_s = 0.1
 
     def update_control_params(self, **kwargs):
         """Actualiza parámetros de control dinámicamente."""
@@ -70,6 +71,7 @@ class BaseAnalyzer:
         if 'min_stop_distance_mm' in kwargs: self.min_stop_distance_mm = kwargs['min_stop_distance_mm']
         if 'approach_setpoint' in kwargs: self.approach_setpoint = kwargs['approach_setpoint']
         if 'work_setpoint' in kwargs: self.work_setpoint = kwargs['work_setpoint']
+        if 'min_recovery_velocity_mm_s' in kwargs: self.min_recovery_velocity_mm_s = kwargs['min_recovery_velocity_mm_s']
 
     def calculate_braking_distance(self):
         """Calcula la distancia de seguridad: D_stop = D_min + (v * k_inertia)."""
@@ -238,9 +240,12 @@ class BaseAnalyzer:
             # Calcular Distancia de Frenado
             self.calculate_braking_distance()
             
-            # Decisión de Setpoint: Si estamos dentro de la distancia de frenado -> APPROACH/OFF
-            # El usuario pidió bajar a approach_setpoint (540) logicamente antes de llegar
-            if dist_mm <= self.braking_distance_mm:
+            # Decisión de Setpoint:
+            # 1. Impulso: Si vamos muy lento, volver a 600 aunque estemos cerca.
+            # 2. Frenado: Si hay buena velocidad y estamos en la distancia de frenado, bajar a 540.
+            if self.current_velocity_mm_s < self.min_recovery_velocity_mm_s:
+                self.recommended_setpoint = self.work_setpoint
+            elif dist_mm <= self.braking_distance_mm:
                 self.recommended_setpoint = self.approach_setpoint
             else:
                 self.recommended_setpoint = self.work_setpoint
