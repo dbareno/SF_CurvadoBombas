@@ -282,17 +282,35 @@
     <!-- Distance Input (Numeric instead of Slider) -->
     <div id="distanceControl"
         style="width: 100%; max-width: 320px; margin-bottom: 25px; background: rgba(255,255,255,0.05); padding: 15px; border-radius: 12px; border: 1px solid #333;">
-        <label for="distRange"
-            style="display: block; color: #888; margin-bottom: 10px; font-size: 0.9em; text-transform: uppercase; letter-spacing: 1px;">
-            Distancia Base (mm):
-        </label>
-        <div style="display: flex; align-items: center; gap: 10px;">
-            <input type="number" id="distRange" min="100" max="9000" step="10" value="1000"
-                style="flex: 1; padding: 15px; background: #000; color: #00d2d3; border: 2px solid #444; border-radius: 8px; font-size: 22px; font-weight: bold; text-align: center; outline: none;">
-            <span style="color: #555; font-weight: bold;">MM</span>
+        <div style="margin-bottom: 15px; border-bottom: 1px solid #444; padding-bottom: 15px;">
+            <label for="distRange"
+                style="display: block; color: #888; margin-bottom: 10px; font-size: 0.9em; text-transform: uppercase; letter-spacing: 1px;">
+                Distancia Base (mm):
+            </label>
+            <div style="display: flex; align-items: center; gap: 10px;">
+                <input type="number" id="distRange" min="100" max="9000" step="10" value="1000"
+                    style="flex: 1; padding: 15px; background: #000; color: #00d2d3; border: 2px solid #444; border-radius: 8px; font-size: 22px; font-weight: bold; text-align: center; outline: none;">
+                <span style="color: #555; font-weight: bold;">MM</span>
+            </div>
         </div>
-        <small style="color: #555; margin-top: 8px; display: block; font-size: 0.75em;">Distancia desde la cámara al
-            plano del vidrio.</small>
+
+        <div>
+            <label for="timeIntervalSelect"
+                style="display: block; color: #888; margin-bottom: 10px; font-size: 0.85em; text-transform: uppercase; letter-spacing: 1px;">
+                Intervalo de Tiempo:
+            </label>
+            <select id="timeIntervalSelect"
+                style="width: 100%; padding: 12px; background: #222; color: #ffa502; border: 1px solid #444; border-radius: 8px; font-size: 16px; font-weight: bold; outline: none; cursor: pointer;">
+                <option value="auto">Automático (Tiempo Real)</option>
+                <option value="1">1 Minuto</option>
+                <option value="2">2 Minutos</option>
+                <option value="5">5 Minutos</option>
+                <option value="10">10 Minutos</option>
+                <option value="15">15 Minutos</option>
+            </select>
+            <small style="color: #666; margin-top: 8px; display: block; font-size: 0.75em;">Define el tiempo
+                transcurrido entre fotos para el cálculo de velocidad.</small>
+        </div>
     </div>
 
     <!-- Camera Params Config -->
@@ -646,7 +664,11 @@
                     use_bg_anchor: document.getElementById('useBgAnchor').checked,
                     use_fixed_depth: document.getElementById('useFixedDepth').checked,
                     pos_mode: document.getElementById('posModeSelect').value,
-                    shutdown_untracked: document.getElementById('shutdownUntracked').checked
+                    shutdown_untracked: document.getElementById('shutdownUntracked').checked,
+                    validation_dt: (function () {
+                        const val = document.getElementById('timeIntervalSelect').value;
+                        return val === 'auto' ? null : parseFloat(val) * 60;
+                    })()
                 })
             })
                 .then(response => response.json())
