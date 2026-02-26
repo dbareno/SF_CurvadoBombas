@@ -643,7 +643,30 @@ class ChalkMappingSystem:
             status_reports.append(f"{r_label}: OK")
             detailed_statuses[r['id']] = "OK"
 
-        final_msg = f"{phase_name} ({self.current_setpoint}C) | " + " | ".join(status_reports)
+        # 8. SINCRONIZACIÓN FINAL (Punto Crítico): 
+        # Asegurar que el reporte de texto coincida con la lista real de switches apagados
+        final_status_reports = []
+        for r in self.config['resistors']:
+            is_off_global = r['name'] in off_list
+            local_state = detailed_statuses[r['id']]
+            
+            # Si está en la lista de apagado pero el estado local es ON o similar, corregir
+            if is_off_global and local_state in ['OK', 'FIN', 'FLOAT', '-', 'ON']:
+                # Decidir si es un apagado por balanceo o por predicción
+                if "FRENADO" in phase_name or "BRAKE" in local_state:
+                    detailed_statuses[r['id']] = "BRAKE"
+                else:
+                    detailed_statuses[r['id']] = "OFF"
+            
+            # Si NO está en la lista de apagado pero el estado local decía OFF, corregir a ON/OK
+            elif not is_off_global and local_state in ['OFF', 'BRAKE', 'FIN-OFF']:
+                 detailed_statuses[r['id']] = "OK"
+
+            # Re-generar etiqueta corta para el reporte
+            r_label = r['id'].replace('TECHO_','').replace('PUERTA_','P.').replace('FRENTE_','F.').replace('FONDO_','B.')
+            final_status_reports.append(f"{r_label}: {detailed_statuses[r['id']]}")
+
+        final_msg = f"{phase_name} ({self.current_setpoint}C) | " + " | ".join(final_status_reports)
         return sorted(list(off_list)), f"{final_msg}\n{get_res_state_string()}", global_chalks, {'target_setpoint': self.current_setpoint, 'cooling_mode': False}
 
     def visualize_oven_map(self, global_chalks):
