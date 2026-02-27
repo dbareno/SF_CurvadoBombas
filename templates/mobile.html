@@ -342,6 +342,16 @@
                 <input type="range" id="mOffset" min="-10" max="10" step="0.5" value="0.0" style="width: 100%;"
                     oninput="document.getElementById('mOffsetValue').innerText = this.value">
             </label>
+            <label
+                style="display: flex; flex-direction: column; color: #2ed573; margin-top: 5px; border-top: 1px solid #444; padding-top: 5px;">
+                <div style="display: flex; justify-content: space-between; margin-bottom: 5px;">
+                    <span>Confianza IA (%):</span>
+                    <span id="aiConfValue" style="font-weight: bold;">70%</span>
+                </div>
+                <input type="range" id="aiConf" min="10" max="95" step="5" value="70"
+                    style="width: 100%; accent-color: #2ed573;"
+                    oninput="document.getElementById('aiConfValue').innerText = this.value + '%'">
+            </label>
             <label style="display: flex; justify-content: space-between; align-items: center; color: #00d2d3;">
                 <span>Auto-Anclaje Fondo:</span>
                 <input type="checkbox" id="useBgAnchor" checked style="width: 20px; height: 20px; cursor: pointer;">
@@ -665,6 +675,7 @@
                     use_fixed_depth: document.getElementById('useFixedDepth').checked,
                     pos_mode: document.getElementById('posModeSelect').value,
                     shutdown_untracked: document.getElementById('shutdownUntracked').checked,
+                    ai_confidence_threshold: parseFloat(document.getElementById('aiConf').value) / 100.0,
                     validation_dt: (function () {
                         const val = document.getElementById('timeIntervalSelect').value;
                         return val === 'auto' ? null : parseFloat(val) * 60;
@@ -1044,6 +1055,11 @@
                             const mm = p.default_cam_distance_mm;
                             document.getElementById('distRange').value = mm;
                         }
+                        if (p.ai_confidence_threshold) {
+                            const val = Math.round(p.ai_confidence_threshold * 100);
+                            document.getElementById('aiConf').value = val;
+                            document.getElementById('aiConfValue').innerText = val + "%";
+                        }
                         log("Configuración inicial cargada del servidor.");
                     }
                 })
@@ -1088,6 +1104,7 @@
                         depth_bias_mm: depthBias,
                         metrology_offset_px: parseFloat(document.getElementById('mOffset').value),
                         default_cam_distance_mm: dist_mm,
+                        ai_confidence_threshold: parseFloat(document.getElementById('aiConf').value) / 100.0,
                         num_cameras: parseInt(document.getElementById('camCountSelect').value)
                     }
                 })

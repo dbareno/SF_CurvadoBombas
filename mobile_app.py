@@ -166,10 +166,12 @@ def analyze():
             pos_mode = data.get('pos_mode', 'IA') # IA, HORIZONTAL, VERTICAL
             analyzer.pos_mode = pos_mode
             
-            # Cargar reglas y umbral de confianza de la config
+            # Cargar reglas y umbral de confianza (Prioridad: Request > Config > Default)
             control_config = chalk_mapper.config.get('control_params', {})
             analyzer.position_rules = control_config.get('position_rules', {})
-            analyzer.update_control_params(ai_confidence_threshold=control_config.get('ai_confidence_threshold', 0.7))
+            
+            conf_thresh = data.get('ai_confidence_threshold', control_config.get('ai_confidence_threshold', 0.7))
+            analyzer.update_control_params(ai_confidence_threshold=conf_thresh)
             
             mode_str = "FIXED" if analyzer.use_fixed_depth else ("AUTO-FONDO" if analyzer.use_background_anchoring else "IA AUTÓNOMA")
             print(f"Calibration Mode: {mode_str} | Distance: {dist_mm}mm")
