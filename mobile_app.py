@@ -26,7 +26,7 @@ app = Flask(__name__)
 
 #---CONFIG---
 ROBOFLOW_API_KEY = "DTjjEXbFlgaVAQiTA8Ys" #Clave de API proporcionada
-MODEL_ID_TIZAS = "horno2/7"          #ID del modelo para tizas
+MODEL_ID_TIZAS = "horno2/8"          #ID del modelo para tizas
 MODEL_ID_RESISTENCIAS = "muletillas-horno-2/1"        #ID del modelo para resistencias
 #------------
 
@@ -161,6 +161,11 @@ def analyze():
             analyzer.metrology_offset_px = m_offset
             analyzer.use_fixed_depth = data.get('use_fixed_depth', False)
             analyzer.use_background_anchoring = data.get('use_bg_anchor', False)
+            
+            # Modo de Posicionamiento Estático (Reglas de Cliente)
+            pos_mode = data.get('pos_mode', 'IA') # IA, HORIZONTAL, VERTICAL
+            analyzer.pos_mode = pos_mode
+            analyzer.position_rules = chalk_mapper.config['control_params'].get('position_rules', {})
             
             mode_str = "FIXED" if analyzer.use_fixed_depth else ("AUTO-FONDO" if analyzer.use_background_anchoring else "IA AUTÓNOMA")
             print(f"Calibration Mode: {mode_str} | Distance: {dist_mm}mm")
