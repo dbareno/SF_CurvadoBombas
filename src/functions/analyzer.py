@@ -66,6 +66,7 @@ class BaseAnalyzer:
         self.min_recovery_velocity_mm_s = 0.1
         self.pos_mode = "IA"
         self.position_rules = {}
+        self.ai_confidence_threshold = 0.5 # Default fallback
 
     def update_control_params(self, **kwargs):
         """Actualiza parámetros de control dinámicamente."""
@@ -76,6 +77,7 @@ class BaseAnalyzer:
         if 'min_recovery_velocity_mm_s' in kwargs: self.min_recovery_velocity_mm_s = kwargs['min_recovery_velocity_mm_s']
         if 'position_rules' in kwargs: self.position_rules = kwargs['position_rules']
         if 'pos_mode' in kwargs: self.pos_mode = kwargs['pos_mode']
+        if 'ai_confidence_threshold' in kwargs: self.ai_confidence_threshold = kwargs['ai_confidence_threshold']
 
     def calculate_braking_distance(self):
         """Calcula la distancia de seguridad: D_stop = D_min + (v * k_inertia)."""
@@ -378,6 +380,8 @@ class RoboflowAnalyzer(BaseAnalyzer):
             for pred in results['predictions']:
                 class_name = pred.get('class', 'unknown')
                 confidence = pred.get('confidence', 0.0)
+                if confidence < self.ai_confidence_threshold:
+                    continue
                 pts = [[int(p['x']), int(p['y'])] for p in pred.get('points', [])]
                 if pts:
                     cnt = np.array(pts, dtype=np.int32).reshape(-1, 1, 2)
