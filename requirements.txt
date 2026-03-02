@@ -8,6 +8,7 @@ ultralytics
 pyopenssl
 cryptography
 inference-sdk
+transformers
 timm
 torch
 torchvision
