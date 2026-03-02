@@ -30,7 +30,11 @@ except ImportError:
 # Importar motor de profundidad
 try:
     from src.functions.depth_estimator import DepthEstimator
-except ImportError:
+except ImportError as e:
+    print(f"DEBUG: ImportError loading DepthEstimator: {e}")
+    DepthEstimator = None
+except Exception as e:
+    print(f"DEBUG: Unexpected error loading DepthEstimator: {e}")
     DepthEstimator = None
 
 class BaseAnalyzer:
@@ -253,7 +257,7 @@ class BaseAnalyzer:
             
             # 3. Asignar Profundidades Estándar
             if self.pos_mode == "VERTICAL":
-                lat_rules = [self.position_rules.get("VERTICAL_FRENTE", 780), self.position_rules.get("VERTICAL_CENTRO", 1500)]
+                lat_rules = self.position_rules.get("VERTICAL_DOBLE", [780, 1500])
             elif self.pos_mode in ["LATERALES_4", "LATERALES_2"]:
                 lat_rules = self.position_rules.get(self.pos_mode, [610, 810])
             else: # HORIZONTAL
