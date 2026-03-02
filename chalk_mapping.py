@@ -244,6 +244,19 @@ class ChalkMappingSystem:
                 zones.append(xr)
         return zones
 
+    def get_last_state(self):
+        """Retorna el último estado calculado de tizas (para cuando estamos en modo resistencias)."""
+        dec = self.global_state["last_decision"]
+        
+        # Recuperar tizas consolidadas de todas las cámaras
+        all_chalks = []
+        for cam_id, data in self.global_state["cameras"].items():
+            # Nota: Esto es una simplificación, en producción se usaría el ranking global
+            # Pero para visualización basta con los chalks de memoria
+            all_chalks.extend(data.get("chalks", []))
+            
+        return dec.get("off_list", []), dec.get("status_msg", ""), all_chalks, dec.get("extra_data", {})
+
     def reset_memory(self):
         """Limpia manualmente la memoria de todas las cámaras."""
         print("--- Reiniciando Memoria del Mapa Global ---")
@@ -333,7 +346,13 @@ class ChalkMappingSystem:
         if not all_raw_pairs:
             self.current_setpoint = work_sp
             self.cooling_mode = False
-            return [], "ESPERANDO TIZAS...\n" + get_res_state_string(), [], {'target_setpoint': work_sp}
+            final_msg_early = "ESPERANDO TIZAS...\n" + get_res_state_string()
+            self.global_state["last_decision"] = {
+                "off_list": [],
+                "status_msg": final_msg_early,
+                "extra_data": {'target_setpoint': work_sp, 'cooling_mode': False}
+            }
+            return [], final_msg_early, [], {'target_setpoint': work_sp}
 
         # 3. FUSIÓN POR COLUMNA (X)
         # Agrupamos detecciones que están en el mismo canal vertical (X similar)
@@ -384,7 +403,8 @@ class ChalkMappingSystem:
                 if pos_mode == "HORIZONTAL":
                     override_gz = rules.get("HORIZONTAL", 1150)
                 elif pos_mode == "VERTICAL":
-                    override_gz = rules.get("VERTICAL_FRENTE", 780) if i == 0 else rules.get("VERTICAL_CENTRO", 1500)
+                    lat_rules = rules.get("VERTICAL_DOBLE", [780, 1500])
+                    override_gz = lat_rules[i] if i < len(lat_rules) else lat_rules[-1]
                 elif pos_mode in ["LATERALES_4", "LATERALES_2"]:
                     lat_rules = rules.get(pos_mode, [610, 810])
                     override_gz = lat_rules[i] if i < len(lat_rules) else lat_rules[-1]
@@ -677,7 +697,19 @@ class ChalkMappingSystem:
             final_status_reports.append(f"{r_label}: {detailed_statuses[r['id']]}")
 
         final_msg = f"{phase_name} ({self.current_setpoint}C) | " + " | ".join(final_status_reports)
-        return sorted(list(off_list)), f"{final_msg}\n{get_res_state_string()}", global_chalks, {'target_setpoint': self.current_setpoint, 'cooling_mode': False}
+        
+        final_off_list = sorted(list(off_list))
+        extra_data = {'target_setpoint': self.current_setpoint, 'cooling_mode': False}
+        
+        # PERSISTENCIA: Guardar esta decisión para cuando el usuario cambie a modo Resistencias
+        full_status_msg = f"{final_msg}\n{get_res_state_string()}"
+        self.global_state["last_decision"] = {
+            "off_list": final_off_list,
+            "status_msg": full_status_msg,
+            "extra_data": extra_data
+        }
+        
+        return final_off_list, full_status_msg, global_chalks, extra_data
 
     def visualize_oven_map(self, global_chalks):
         """Muestra la ubicación de las tizas en el mapa global del horno."""
