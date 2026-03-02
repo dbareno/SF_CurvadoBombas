@@ -318,7 +318,7 @@ def reset_mapping():
         return jsonify({'success': False, 'error': str(e)})
 
 if __name__ == '__main__':
-    #Ejecución en 0.0.0.0:5500 con HTTPS para acceso LAN móvil
-    print("Starting Mobile API at https://0.0.0.0:5500")
+    #Ejecución en 0.0.0.0:3301 con HTTPS para acceso LAN móvil
+    print("Starting Mobile API at https://0.0.0.0:3301")
     print("IMPORTANTE: Aceptar la advertencia de seguridad en el navegador de tu celular (Certificado Autofirmado) para poder usar la cámara.")
-    app.run(host='0.0.0.0', port=5500, debug=True, ssl_context='adhoc')
+    app.run(host='0.0.0.0', port=3301, debug=True, ssl_context='adhoc')
