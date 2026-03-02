@@ -67,6 +67,8 @@ class BaseAnalyzer:
         self.pos_mode = "IA"
         self.position_rules = {}
         self.ai_confidence_threshold = 0.5 # Default fallback
+        self.camera_id = "CAM_PILOTO"
+        self.use_pos_rules = False
 
     def update_control_params(self, **kwargs):
         """Actualiza parámetros de control dinámicamente."""
@@ -152,7 +154,8 @@ class BaseAnalyzer:
             
         # En modos estáticos, ocultar profundidad de objetos sin pareja (evita ruido de 351mm etc)
         display_detections = self.detections
-        if self.pos_mode in ["VERTICAL", "HORIZONTAL"]:
+        static_modes = ["VERTICAL", "HORIZONTAL", "LATERALES_4", "LATERALES_2"]
+        if self.pos_mode in static_modes:
             display_detections = []
             for det in self.detections:
                 d = det.copy()
@@ -204,20 +207,71 @@ class BaseAnalyzer:
         self.distances = final_distances
         
         # --- RE-CALIBRACIÓN POR REGLAS DE POSICIÓN (RANKING RELATIVO) ---
-        # Basado en la solicitud del usuario: Se asignan distancias estandares según quién esté más cerca.
-        if self.pos_mode in ["VERTICAL", "HORIZONTAL"] and self.distances:
-            if self.pos_mode == "VERTICAL":
-                # Ordenar tizas por profundidad estimada (Ranking Relativo)
-                # Invertido: Mayor valor en mapa = más cerca de la cámara (Disparidad)
-                ranked_pairs = sorted(self.distances, key=lambda p: (self.detections[p[0]].get('z_depth', 0) + self.detections[p[1]].get('z_depth', 0)) / 2.0, reverse=True)
+        if self.use_pos_rules and self.pos_mode != "IA":
+            # 1. Agrupar Detecciones por Proximidad en X (Columnas Lógicas)
+            # Priorizamos las parejas ya identificadas por el motor de distancias
+            paired_indices = set()
+            logical_entities = []
+            
+            # Incorporar parejas geométricas primero
+            for p in self.distances:
+                idx1, idx2 = p[0], p[1]
+                paired_indices.add(idx1)
+                paired_indices.add(idx2)
+                avg_z = (self.detections[idx1].get('z_depth', 0) + self.detections[idx2].get('z_depth', 0)) / 2.0
+                logical_entities.append({'indices': [idx1, idx2], 'avg_z': avg_z})
+            
+            # Agrupar huérfanos por proximidad en X (más tolerante para laterales)
+            unprocessed_orphans = [i for i in range(len(self.detections)) if i not in paired_indices]
+            
+            while unprocessed_orphans:
+                base_idx = unprocessed_orphans.pop(0)
+                base_det = self.detections[base_idx]
+                M = cv2.moments(base_det['contour'])
+                bx = M["m10"] / M["m00"] if M["m00"] > 0 else 0
                 
-                for i, p in enumerate(ranked_pairs):
-                    # El más cercano (i=0) -> Frente, el resto -> Centro
-                    std_z = self.position_rules.get("VERTICAL_FRENTE", 780) if i == 0 else self.position_rules.get("VERTICAL_CENTRO", 1500)
-                    self.detections[p[0]]['z_depth'] = std_z
-                    self.detections[p[1]]['z_depth'] = std_z
-                    self.detections[p[0]]['is_standardized'] = True
-                    self.detections[p[1]]['is_standardized'] = True
+                current_group = [base_idx]
+                to_remove = []
+                for idx in unprocessed_orphans:
+                    other_det = self.detections[idx]
+                    Mo = cv2.moments(other_det['contour'])
+                    ox = Mo["m10"] / Mo["m00"] if Mo["m00"] > 0 else 0
+                    
+                    # Umbral aumentado a 100px para tolerar inclinación lateral y linterna
+                    if abs(bx - ox) < 100: 
+                        current_group.append(idx)
+                        to_remove.append(idx)
+                
+                for r_idx in to_remove:
+                    unprocessed_orphans.remove(r_idx)
+                
+                avg_z = sum(self.detections[i].get('z_depth', 0) for i in current_group) / len(current_group)
+                logical_entities.append({'indices': current_group, 'avg_z': avg_z})
+            
+            # 2. Ordenar Entes por proximidad (Ranking)
+            logical_entities.sort(key=lambda x: x['avg_z'], reverse=True)
+            
+            # 3. Asignar Profundidades Estándar
+            if self.pos_mode == "VERTICAL":
+                lat_rules = [self.position_rules.get("VERTICAL_FRENTE", 780), self.position_rules.get("VERTICAL_CENTRO", 1500)]
+            elif self.pos_mode in ["LATERALES_4", "LATERALES_2"]:
+                lat_rules = self.position_rules.get(self.pos_mode, [610, 810])
+            else: # HORIZONTAL
+                lat_rules = [self.position_rules.get("HORIZONTAL", 1150)]
+
+            for i, ent in enumerate(logical_entities):
+                # Si hay más objetos detectados que reglas definidas, NO estandarizar el resto
+                if i < len(lat_rules):
+                    std_z = lat_rules[i]
+                    for idx in ent['indices']:
+                        self.detections[idx]['z_depth'] = std_z
+                        self.detections[idx]['is_standardized'] = True
+                        if len(ent['indices']) == 1: self.detections[idx]['is_orphan'] = True
+                else:
+                    # Objetos fuera de ranking mantienen su profundidad IA real
+                    for idx in ent['indices']:
+                        self.detections[idx]['is_standardized'] = False
+
             else: # HORIZONTAL
                 std_z = self.position_rules.get("HORIZONTAL", 1150)
                 for p in self.distances:

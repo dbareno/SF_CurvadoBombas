@@ -385,6 +385,9 @@ class ChalkMappingSystem:
                     override_gz = rules.get("HORIZONTAL", 1150)
                 elif pos_mode == "VERTICAL":
                     override_gz = rules.get("VERTICAL_FRENTE", 780) if i == 0 else rules.get("VERTICAL_CENTRO", 1500)
+                elif pos_mode in ["LATERALES_4", "LATERALES_2"]:
+                    lat_rules = rules.get(pos_mode, [610, 810])
+                    override_gz = lat_rules[i] if i < len(lat_rules) else lat_rules[-1]
                 
                 # 4.1 CÁLCULO DE VELOCIDAD INDIVIDUAL
                 velocity = 0.0
