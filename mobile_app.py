@@ -125,10 +125,18 @@ def analyze():
         if frame is None:
             return jsonify({'success': False, 'error': 'Failed to decode image'})
 
+        #--- PRE-PROCESAMIENTO: Rotación para Resistencias ---
+        # Si el usuario rota el celular 90° a la derecha (Landscape), 
+        # rotamos la imagen 90° horario para que el modelo la vea en Vertical (Portrait).
+        if mode == 'resistencias':
+             frame = cv2.rotate(frame, cv2.ROTATE_90_CLOCKWISE)
+
         #LOGGING: Guardar captura para dataset o depuración
         try:
             timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-            log_path = os.path.join(os.getcwd(), "logs", "captures")
+            # Selección de carpeta destino según el modo
+            subfolder = "captures_muletillas" if mode == 'resistencias' else "captures"
+            log_path = os.path.join(os.getcwd(), "logs", subfolder)
             os.makedirs(log_path, exist_ok=True)
             cv2.imwrite(os.path.join(log_path, f"cap_{timestamp}.jpg"), frame)
         except Exception as log_e:
@@ -198,15 +206,15 @@ def analyze():
         except ValueError:
             pass
 
+        #--- EJECUTAR ANÁLISIS COMÚN (Detección de Objetos en el Frame) ---
+        res_img = analyzer.analyze(frame, task_type=task_type, view_depth=view_depth, validation_dt=validation_dt)
+
         #Lógica de Mapeo (Si se está en modo tizas y no solo viendo profundidad)
         msg = ""
         off_switches = []
         if mode == 'tizas' and not view_depth:
             #Procesamiento de la escena para obtener coordenadas y decisiones
             h, w = frame.shape[:2]
-            
-            #Ejecutar análisis en el frame actual
-            res_img = analyzer.analyze(frame, task_type=task_type, view_depth=view_depth, validation_dt=validation_dt)
             
             if view_depth:
                 # Si estamos viendo profundidad, no ejecutamos lógica de switches para evitar errores de desempaquetado
@@ -254,31 +262,57 @@ def analyze():
                 pass
 
                 cooling_mode = extra_data.get('cooling_mode', False)
-        else:
-            res_img = analyzer.analyze(frame, task_type=task_type, view_depth=view_depth, validation_dt=validation_dt)
+                target_setpoint = extra_data.get('target_setpoint', 600)
+        
+        # --- NUEVA LÓGICA INDEPENDIENTE PARA RESISTENCIAS ---
+        resistencia_msg = ""
+        resistencia_detections = []
+        if mode == 'resistencias':
+             # Ejecutar el análisis específico (sin tocar el mapeador de tizas)
+             # res_img ya fue generado arriba
+             resistencia_detections = [det.get('class', 'Unknown') for det in getattr(analyzer, 'detections', [])]
+             on_count = sum(1 for s in resistencia_detections if "ON" in s.upper())
+             off_count = sum(1 for s in resistencia_detections if "OFF" in s.upper())
+             resistencia_msg = f"Detectado: {len(resistencia_detections)} Muletillas. (ON: {on_count}, OFF: {off_count})"
+             
+             # IMPORTANTE: No tocamos off_switches ni target_setpoint, devolvemos los últimos conocidos 
+             # de la lógica de tizas para que el usuario siga viendo su mapa.
+             if 'status_msg' not in locals(): # Si no venimos de procesar tizas en este frame
+                 off_switches, status_msg, global_chalks, extra_data = chalk_mapper.get_last_state()
+                 target_setpoint = extra_data.get('target_setpoint', 600)
+                 cooling_mode = extra_data.get('cooling_mode', False)
+        elif mode != 'tizas':
+            # Caso para cualquier otro modo que no sea tizas ni resistencias
             off_switches = []
             target_setpoint = 600
             cooling_mode = False
             global_chalks = []
 
 
-        #Obtención de mensaje de resultado para modo resistencias
-        if mode == 'resistencias':
-             states = [det.get('class', 'Unknown') for det in getattr(analyzer, 'detections', [])]
-             on_count = sum(1 for s in states if "ON" in s.upper())
-             off_count = sum(1 for s in states if "OFF" in s.upper())
-             msg = f"Detectado: {len(states)} Resistencias. (ON: {on_count}, OFF: {off_count})"
-        #Si el mensaje no se ha establecido (ej. modo ver profundidad), se establece uno por defecto
-        elif not msg:
-             msg = "No se detectaron tizas."
-             if getattr(analyzer, 'distances', None):
-                 dist_px = analyzer.distances[0][2]
-                 dist_mm_res = analyzer.pixels_to_mm(dist_px, frame.shape)
-                 msg = f"Tiza detectada a {dist_mm_res:.1f} mm."
+        #Obtención de mensaje de resultado consolidado
+        final_display_msg = resistencia_msg if mode == 'resistencias' else (status_msg if 'status_msg' in locals() else "No se detectaron tizas.")
+        
+        if not final_display_msg and getattr(analyzer, 'distances', None):
+             dist_px = analyzer.distances[0][2]
+             dist_mm_res = analyzer.pixels_to_mm(dist_px, frame.shape)
+             final_display_msg = f"Tiza detectada a {dist_mm_res:.1f} mm."
 
         #Decodificación de resultado a Base64
         _, buffer = cv2.imencode('.jpg', res_img)
         result_b64 = base64.b64encode(buffer).decode('utf-8')
+        
+        #LOGGING: Guardar imagen PROCESADA (con dibujos de detecciones y distancias)
+        try:
+            # Selección de carpeta destino según el modo
+            subfolder_proc = "captures_muletillas_processed" if mode == 'resistencias' else "captures_processed"
+            processed_log_path = os.path.join(os.getcwd(), "logs", subfolder_proc)
+            os.makedirs(processed_log_path, exist_ok=True)
+            
+            # Prefijo dinámico para identificar rápido muletillas
+            prefix = "muletilla_" if mode == 'resistencias' else "proc_"
+            cv2.imwrite(os.path.join(processed_log_path, f"{prefix}{timestamp}.jpg"), res_img)
+        except Exception as log_proc_e:
+            print(f"Error logging processed image: {log_proc_e}")
         
         #Obtención de mapa de profundidad si está disponible
         depth_b64 = None
@@ -287,16 +321,26 @@ def analyze():
              if depth_img is not None:
                   _, d_buffer = cv2.imencode('.jpg', depth_img)
                   depth_b64 = base64.b64encode(d_buffer).decode('utf-8')
+                  
+                  #LOGGING: Guardar MAPA DE PROFUNDIDAD
+                  try:
+                      depth_log_path = os.path.join(os.getcwd(), "logs", "depth_maps")
+                      os.makedirs(depth_log_path, exist_ok=True)
+                      cv2.imwrite(os.path.join(depth_log_path, f"depth_{timestamp}.jpg"), depth_img)
+                  except Exception as log_depth_e:
+                      print(f"Error logging depth map: {log_depth_e}")
         
         return jsonify({
             'success': True,
             'image': f"data:image/jpeg;base64,{result_b64}",
             'depth_image': f"data:image/jpeg;base64,{depth_b64}" if depth_b64 else None,
-            'message': msg,
+            'message': final_display_msg,
+            'status_msg': status_msg, # Para el grid de resistencias (siempre presente)
             'off_switches': off_switches,
             'target_setpoint': target_setpoint,
             'cooling_mode': cooling_mode,
-            'detections': [d['class'] for d in getattr(analyzer, 'detections', [])],
+            'detections': resistencia_detections if mode == 'resistencias' else [d['class'] for d in getattr(analyzer, 'detections', [])],
+            'is_resistance_mode': (mode == 'resistencias'),
             'reflections': reflections_data if 'reflections_data' in locals() else [],
             'global_chalks': global_chalks if 'global_chalks' in locals() else [],
             'oven_config': chalk_mapper.config['resistors'],
@@ -318,7 +362,7 @@ def reset_mapping():
         return jsonify({'success': False, 'error': str(e)})
 
 if __name__ == '__main__':
-    #Ejecución en 0.0.0.0:3301 con HTTPS para acceso LAN móvil
-    print("Starting Mobile API at https://0.0.0.0:3301")
+    #Ejecución en 192.168.2.112:3301 con HTTPS para acceso LAN móvil
+    print("Starting Mobile API at https://192.168.2.112:3301")
     print("IMPORTANTE: Aceptar la advertencia de seguridad en el navegador de tu celular (Certificado Autofirmado) para poder usar la cámara.")
-    app.run(host='0.0.0.0', port=3301, debug=True, ssl_context='adhoc')
+    app.run(host='192.168.2.112', port=3301, debug=True, ssl_context='adhoc')

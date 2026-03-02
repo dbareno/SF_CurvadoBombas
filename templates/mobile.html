@@ -109,7 +109,7 @@
 
         .status-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+            grid-template-columns: repeat(3, 1fr);
             gap: 10px;
             margin-top: 15px;
             width: 100%;
@@ -246,6 +246,49 @@
             100% {
                 opacity: 0.6;
             }
+        }
+
+        .section-box {
+            width: 100%;
+            max-width: 640px;
+            background: #222;
+            border-radius: 15px;
+            border: 1px solid #444;
+            padding: 15px;
+            margin-bottom: 25px;
+            box-sizing: border-box;
+            display: flex !important;
+            flex-direction: column !important;
+            align-items: center !important;
+        }
+
+        .section-title {
+            width: 100%;
+            display: block;
+            font-size: 0.9em;
+            font-weight: bold;
+            color: #888;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            margin-bottom: 15px;
+            border-bottom: 1px solid #333;
+            padding-bottom: 10px;
+            text-align: left;
+        }
+
+        .title-tizas {
+            color: #00d2d3;
+            border-color: rgba(0, 210, 211, 0.2);
+        }
+
+        .title-horno {
+            color: #2ed573;
+            border-color: rgba(46, 213, 115, 0.2);
+        }
+
+        .title-resistencias {
+            color: #ff9f43;
+            border-color: rgba(255, 159, 67, 0.2);
         }
     </style>
 </head>
@@ -428,55 +471,79 @@
     </details>
 
     <div class="result-container">
-        <h3>Resultado:</h3>
-        <img id="resultImg" alt="Processed Image">
-        <div id="infoText" class="info">Esperando...</div>
+        <!-- SECCIÓN 1: ANÁLISIS DE PAPEL CERÁMICO (TIZAS) -->
+        <div id="tizasBox" class="section-box" style="border-color: #00d2d333;">
+            <span class="section-title title-tizas">1. Análisis de Papel Cerámico</span>
 
-        <div id="setpointContainer"
-            style="margin: 10px 0; display: none; align-items: center; justify-content: center; gap: 10px;">
-            <div style="background: #333; padding: 10px 20px; border-radius: 8px; border: 2px solid #00d2d3;">
-                <span style="color: #888; font-size: 0.8em; display: block; text-transform: uppercase;">Setpoint</span>
-                <span id="setpointValue" style="color: #00d2d3; font-size: 1.5em; font-weight: bold;">600°C</span>
+            <img id="resultImg" alt="Processed Image"
+                style="width: 100%; border-radius: 8px; border: 2px solid #00d2d366; display: block; background: #000;">
+            <div id="infoText" class="info" style="margin: 10px 0;">Esperando captura...</div>
+
+            <div id="distanceTableContainer" class="data-table-container" style="display: none; margin-top: 10px;">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>Tiza / Par</th>
+                            <th>Distancia (mm)</th>
+                            <th>Velocidad (mm/s)</th>
+                            <th>Estado</th>
+                        </tr>
+                    </thead>
+                    <tbody id="distanceTableBody">
+                    </tbody>
+                </table>
             </div>
-            <div id="coolingBadge"
-                style="display: none; background: rgba(72, 219, 251, 0.2); padding: 10px 20px; border-radius: 8px; border: 2px solid #48dbfb; animation: pulse 2s infinite;">
-                <span style="color: #48dbfb; font-size: 1.2em; font-weight: bold;">❄ ENFRIAMIENTO</span>
+        </div>
+
+        <!-- SECCIÓN 2: ESTADO DEL HORNO Y MAPA -->
+        <div id="hornoBox" class="section-box" style="border-color: #2ed57333;">
+            <span class="section-title title-horno">2. Estado del Horno & Mapa 2D</span>
+
+            <div id="setpointContainer"
+                style="margin: 10px 0; display: none; align-items: center; justify-content: center; gap: 10px;">
+                <div style="background: #333; padding: 10px 20px; border-radius: 8px; border: 2px solid #2ed573;">
+                    <span style="color: #888; font-size: 0.8em; display: block; text-transform: uppercase;">Setpoint
+                        Actual</span>
+                    <span id="setpointValue" style="color: #2ed573; font-size: 1.5em; font-weight: bold;">600°C</span>
+                </div>
+                <div id="coolingBadge"
+                    style="display: none; background: rgba(72, 219, 251, 0.2); padding: 10px 20px; border-radius: 8px; border: 2px solid #48dbfb; animation: pulse 2s infinite;">
+                    <span style="color: #48dbfb; font-size: 1.2em; font-weight: bold;">❄ ENFRIANDO</span>
+                </div>
+            </div>
+
+            <div id="resistorStatusGrid" class="status-grid" style="display: none; margin-bottom: 20px;">
+            </div>
+
+            <div id="ovenMapContainer" class="oven-map-container"
+                style="display: none; border: none; background: transparent; padding: 0;">
+                <canvas id="ovenMapCanvas" width="400" height="500"></canvas>
+            </div>
+
+            <div id="offSwitchesContainer"
+                style="margin-top: 15px; padding: 10px; background: rgba(255, 71, 87, 0.1); border-radius: 8px; border: 1px solid #ff4757; display: none;">
+                <h4 style="color: #ff4757; margin: 0 0 10px 0; font-size: 0.9em;">Resistencias a APAGAR:</h4>
+                <ul id="offSwitchesList"
+                    style="text-align: left; margin: 0; padding-left: 20px; color: #ff4757; font-size: 0.85em;">
+                </ul>
             </div>
         </div>
 
-        <div id="resistorStatusGrid" class="status-grid" style="display: none;">
-            <!-- Dinámicamente generado -->
-        </div>
-
-        <div id="distanceTableContainer" class="data-table-container" style="display: none;">
-            <table class="data-table">
-                <thead>
-                    <tr>
-                        <th>Tiza / Par</th>
-                        <th>Distancia (mm)</th>
-                        <th>Velocidad (mm/s)</th>
-                        <th>Estado</th>
-                    </tr>
-                </thead>
-                <tbody id="distanceTableBody">
-                    <!-- Dinámicamente generado -->
-                </tbody>
-            </table>
-        </div>
-
-        <div id="ovenMapContainer" class="oven-map-container" style="display: none;">
-            <span class="map-title">Mapa de Ubicación Global (2D)</span>
-            <canvas id="ovenMapCanvas" width="400" height="500"></canvas>
+        <!-- SECCIÓN 3: ESTADO FÍSICO (MULETILLAS) -->
+        <div id="resistenciaResultContainer" class="section-box"
+            style="display: none; border-color: #ff9f43; flex-direction: column; align-items: center;">
+            <span class="section-title title-resistencias">3. Estado Físico Muletillas</span>
+            <div style="width: 100%; display: flex; flex-direction: column; align-items: center; gap: 10px;">
+                <img id="resistenciaImg"
+                    style="width: 100%; border-radius: 8px; border: 1px solid #ff9f43; display: none;">
+                <div id="resistenciaInfo"
+                    style="width: 100%; color: #ff9f43; font-weight: bold; font-size: 1.1em; text-align: center; padding: 12px; background: rgba(255,159,67,0.1); border-radius: 10px; border: 1px solid rgba(255,159,67,0.2);">
+                </div>
+            </div>
         </div>
 
         <div id="debugLog"
-            style="font-size: 10px; color: #888; margin-top: 10px; text-align: left; max-height: 100px; overflow-y: auto;">
-        </div>
-        <div id="offSwitchesContainer"
-            style="margin-top: 15px; padding: 10px; background: #222; border-radius: 8px; border: 1px solid #ff9f43; display: none;">
-            <h4 style="color: #ff9f43; margin: 0 0 10px 0;">Resistencias a APAGAR:</h4>
-            <ul id="offSwitchesList" style="text-align: left; margin: 0; padding-left: 20px; color: #ff9f43;">
-            </ul>
+            style="font-size: 10px; color: #444; margin-top: 10px; text-align: left; max-height: 60px; overflow-y: auto;">
         </div>
     </div>
 
@@ -692,15 +759,31 @@
                 .then(response => response.json())
                 .then(data => {
                     if (data.success) {
-                        lastResultImg = data.image;
-                        lastDepthImg = data.depth_image;
+                        // --- GESTIÓN DE PERSISTENCIA Y NUEVA SECCIÓN ---
+                        if (data.is_resistance_mode) {
+                            // Estamos en modo Resistencias: Guardamos en su sección propia
+                            const resContainer = document.getElementById('resistenciaResultContainer');
+                            const resImg = document.getElementById('resistenciaImg');
+                            const resText = document.getElementById('resistenciaInfo');
 
-                        resultImg.style.display = 'block';
-                        switchImage(); // Apply current toggle state
+                            resContainer.style.display = 'flex';
+                            resImg.src = data.image;
+                            resImg.style.display = 'block';
+                            resText.innerText = data.message;
 
-                        infoText.innerText = data.message.split('\n')[0];
+                            // NO sobreescribimos lastResultImg para que el rastro de tizas siga visible
+                            log("Resultado de Resistencias recibido (Persistencia activa)");
+                        } else {
+                            // Estamos en modo Tizas: Comportamiento normal
+                            lastResultImg = data.image;
+                            lastDepthImg = data.depth_image;
+                            resultImg.style.display = 'block';
+                            switchImage();
+                            infoText.innerText = data.message.split('\n')[0];
+                        }
 
-                        // Setpoint and Cooling Mode
+                        // --- ACTUALIZACIÓN DE CONTROL (Común a ambos modos para persistencia) ---
+                        // Siempre mostramos el Setpoint y los estados, vengan de donde vengan
                         if (data.target_setpoint !== undefined) {
                             document.getElementById('setpointContainer').style.display = 'flex';
                             document.getElementById('setpointValue').innerText = data.target_setpoint + "°C";
@@ -711,17 +794,16 @@
                             } else {
                                 coolingBadge.style.display = 'none';
                             }
-                        } else {
-                            document.getElementById('setpointContainer').style.display = 'none';
                         }
 
-                        // Parse status for the pretty cards (Dynamic)
-                        if (data.message.includes('|')) {
+                        // Actualizar grid de resistencias y mapa (Persistencia del servidor usando status_msg)
+                        if (data.status_msg && data.status_msg.includes('|')) {
                             const grid = document.getElementById('resistorStatusGrid');
-                            grid.innerHTML = ''; // Clear previous
+                            grid.innerHTML = '';
                             grid.style.display = 'grid';
 
-                            const statusParts = data.message.split('\n')[1].split(' | ');
+                            const msgToParse = data.status_msg.includes('\n') ? data.status_msg.split('\n')[1] : data.status_msg;
+                            const statusParts = msgToParse.split(' | ');
                             statusParts.forEach(part => {
                                 const [name, stateRaw] = part.split(': ');
                                 const state = stateRaw ? stateRaw.trim().toUpperCase() : '';
@@ -839,12 +921,10 @@
                             offContainer.style.display = 'none';
                         }
 
-                        // Draw Oven Map
-                        if (data.global_chalks && data.global_chalks.length > 0) {
+                        // Draw Oven Map (Siempre visible si hay una configuración de horno)
+                        if (data.oven_config) {
                             document.getElementById('ovenMapContainer').style.display = 'block';
-                            drawOvenMap(data.global_chalks, data.oven_config, data.off_switches, data.camera_config, data.active_camera, data.full_config);
-                        } else {
-                            document.getElementById('ovenMapContainer').style.display = 'none';
+                            drawOvenMap(data.global_chalks || [], data.oven_config, data.off_switches || [], data.camera_config, data.active_camera, data.full_config);
                         }
 
                         log("Análisis completado.");
