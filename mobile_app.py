@@ -165,6 +165,8 @@ def analyze():
             # Modo de Posicionamiento Estático (Reglas de Cliente)
             pos_mode = data.get('pos_mode', 'IA') # IA, HORIZONTAL, VERTICAL
             analyzer.pos_mode = pos_mode
+            analyzer.camera_id = camera_id
+            analyzer.use_pos_rules = data.get('use_pos_rules', False)
             
             # Cargar reglas y umbral de confianza (Prioridad: Request > Config > Default)
             control_config = chalk_mapper.config.get('control_params', {})

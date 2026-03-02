@@ -357,8 +357,12 @@
                 <input type="checkbox" id="useBgAnchor" checked style="width: 20px; height: 20px; cursor: pointer;">
             </label>
             <label style="display: flex; justify-content: space-between; align-items: center; color: #ff9f43;">
-                <span>Profundidad Fija (Ignorar IA):</span>
+                <span>Profundidad Fija (Global):</span>
                 <input type="checkbox" id="useFixedDepth" style="width: 20px; height: 20px; cursor: pointer;">
+            </label>
+            <label style="display: flex; justify-content: space-between; align-items: center; color: #14af21;">
+                <span>Tiza Fija (Position Rules):</span>
+                <input type="checkbox" id="usePosRules" style="width: 20px; height: 20px; cursor: pointer;">
             </label>
 
             <label
@@ -369,6 +373,8 @@
                     <option value="IA">IA (Automática)</option>
                     <option value="HORIZONTAL">Horizontal (1150mm)</option>
                     <option value="VERTICAL">Vertical (780/1500 Frente/Cen)</option>
+                    <option value="LATERALES_4">4 Laterales (610/810/etc)</option>
+                    <option value="LATERALES_2">2 Laterales (610/810)</option>
                 </select>
             </label>
             <label
@@ -673,6 +679,7 @@
                     view_depth: document.getElementById('viewDepthCheck').checked,
                     use_bg_anchor: document.getElementById('useBgAnchor').checked,
                     use_fixed_depth: document.getElementById('useFixedDepth').checked,
+                    use_pos_rules: document.getElementById('usePosRules').checked,
                     pos_mode: document.getElementById('posModeSelect').value,
                     shutdown_untracked: document.getElementById('shutdownUntracked').checked,
                     ai_confidence_threshold: parseFloat(document.getElementById('aiConf').value) / 100.0,
