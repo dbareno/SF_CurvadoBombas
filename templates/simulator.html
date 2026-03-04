@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulador de Curvado Basado en Imagen</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root {
+            --bg-dark: #0f1115;
+            --panel-bg: #1c1f26;
+            --accent: #00d2d3;
+            --accent-glow: rgba(0, 210, 211, 0.4);
+            --danger: #ff4757;
+            --warning: #ffa502;
+            --success: #2ed573;
+            --text-light: #e2e8f0;
+            --text-muted: #94a3b8;
+            --border: #334155;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: 'Inter', -apple-system, sans-serif;
+            background-color: var(--bg-dark);
+            color: var(--text-light);
+            display: flex;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        /* Sidebar - Inputs */
+        .sidebar {
+            width: 350px;
+            background-color: var(--panel-bg);
+            border-right: 1px solid var(--border);
+            padding: 20px;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+            overflow-y: auto;
+        }
+
+        h2 {
+            margin: 0;
+            font-size: 1.2rem;
+            color: var(--accent);
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            border-bottom: 2px solid var(--border);
+            padding-bottom: 10px;
+        }
+
+        .input-group {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        label {
+            font-size: 0.85rem;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            font-weight: 600;
+        }
+
+        select,
+        input {
+            padding: 10px;
+            border-radius: 6px;
+            background-color: var(--bg-dark);
+            border: 1px solid var(--border);
+            color: var(--text-light);
+            font-size: 1rem;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+
+        select:focus,
+        input:focus {
+            border-color: var(--accent);
+            box-shadow: 0 0 0 2px var(--accent-glow);
+        }
+
+        button.primary {
+            background-color: var(--accent);
+            color: #000;
+            font-weight: bold;
+            border: none;
+            padding: 12px;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: all 0.2s;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        button.primary:hover {
+            box-shadow: 0 0 15px var(--accent-glow);
+            transform: translateY(-1px);
+        }
+
+        button.primary:disabled {
+            background-color: var(--border);
+            color: var(--text-muted);
+            cursor: not-allowed;
+            box-shadow: none;
+            transform: none;
+        }
+
+        /* Main Workspace */
+        .main-workspace {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            padding: 20px;
+            gap: 20px;
+            overflow-y: auto;
+        }
+
+        .top-row {
+            display: flex;
+            gap: 20px;
+            height: 40%;
+            min-height: 250px;
+        }
+
+        .camera-view {
+            flex: 1;
+            background-color: var(--panel-bg);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            position: relative;
+        }
+
+        .camera-title {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 0.8rem;
+            color: var(--accent);
+            z-index: 10;
+        }
+
+        .camera-view img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            background: #000;
+        }
+
+        .middle-row {
+            display: flex;
+            gap: 20px;
+            flex: 1;
+            min-height: 300px;
+        }
+
+        .panel {
+            background-color: var(--panel-bg);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 15px;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .oven-grid-panel {
+            flex: 1;
+        }
+
+        .chart-panel {
+            flex: 2;
+        }
+
+        /* Player Controls */
+        .controls-bar {
+            background-color: var(--panel-bg);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 15px;
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+
+        .play-btn {
+            background-color: var(--success);
+            color: #000;
+            border: none;
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            cursor: pointer;
+            font-weight: bold;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.2rem;
+            transition: transform 0.2s;
+        }
+
+        .play-btn:hover {
+            transform: scale(1.1);
+        }
+
+        .progress-container {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        input[type="range"] {
+            flex: 1;
+            accent-color: var(--accent);
+            cursor: pointer;
+        }
+
+        .time-label {
+            font-family: monospace;
+            font-size: 1.2rem;
+            color: var(--warning);
+            font-weight: bold;
+            width: 80px;
+            text-align: right;
+        }
+
+        /* Report & Inertia Sidebar */
+        .right-sidebar {
+            width: 350px;
+            background-color: var(--panel-bg);
+            border-left: 1px solid var(--border);
+            padding: 20px;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+            overflow-y: auto;
+        }
+
+        .stat-box {
+            background-color: var(--bg-dark);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 15px;
+            text-align: center;
+        }
+
+        .stat-value {
+            font-size: 2rem;
+            font-weight: bold;
+            color: var(--accent);
+            margin: 10px 0;
+            text-shadow: 0 0 10px var(--accent-glow);
+        }
+
+        .stat-label {
+            color: var(--text-muted);
+            font-size: 0.8rem;
+            text-transform: uppercase;
+        }
+
+        /* Status Grid */
+        #ovenMapCanvas {
+            width: 100%;
+            height: 100%;
+            background: #000;
+            border-radius: 8px;
+            display: block;
+        }
+
+        .log-box {
+            font-family: monospace;
+            font-size: 0.8rem;
+            color: var(--text-muted);
+            background: var(--bg-dark);
+            padding: 10px;
+            border-radius: 6px;
+            border: 1px solid var(--border);
+            max-height: 150px;
+            overflow-y: auto;
+            white-space: pre-wrap;
+        }
+    </style>
+</head>
+
+<body>
+
+    <!-- Left Sidebar: Inputs -->
+    <div class="sidebar">
+        <h2>Simulador de Ciclo</h2>
+
+        <div class="input-group">
+            <label for="selectFolder">Fuente de Datos (Carpeta)</label>
+            <select id="selectFolder">
+                <option value="">Cargando carpetas...</option>
+            </select>
+        </div>
+
+        <div class="input-group">
+            <label for="selectPosMode">Modo de Cargue</label>
+            <select id="selectPosMode">
+                <option value="IA">IA Autónoma</option>
+                <option value="HORIZONTAL">Horizontal (1150mm)</option>
+                <option value="VERTICAL">Vertical</option>
+                <option value="LATERALES_4">4 Laterales</option>
+                <option value="LATERALES_2">2 Laterales</option>
+            </select>
+        </div>
+
+        <div class="input-group">
+            <label for="inputDeltaT">Intervalo Delta T (segundos)</label>
+            <input type="number" id="inputDeltaT" value="120" min="1">
+        </div>
+
+        <h2>Propiedades Vidrio</h2>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+            <div class="input-group">
+                <label for="inputMass">Masa (kg)</label>
+                <input type="number" id="inputMass" value="20" step="0.1">
+            </div>
+            <div class="input-group">
+                <label for="inputThickness">Espesor (mm)</label>
+                <input type="number" id="inputThickness" value="5" step="0.1">
+            </div>
+            <div class="input-group">
+                <label for="inputLength">Largo (mm)</label>
+                <input type="number" id="inputLength" value="1200" step="10">
+            </div>
+            <div class="input-group">
+                <label for="inputWidth">Ancho (mm)</label>
+                <input type="number" id="inputWidth" value="800" step="10">
+            </div>
+        </div>
+
+        <button id="btnPrepare" class="primary" onclick="prepareSimulation()">Cargar y Preparar Simulación</button>
+
+        <div id="loadingIndicator"
+            style="display:none; color: var(--warning); text-align: center; font-weight: bold; margin-top: 10px;">
+            Procesando Fotograma... <span id="frameCounter">0/0</span>
+        </div>
+    </div>
+
+    <!-- Main Workspace -->
+    <div class="main-workspace">
+
+        <!-- Player Controls -->
+        <div class="controls-bar">
+            <button class="play-btn" id="btnPlayPause" onclick="togglePlay()" disabled>▶</button>
+            <div class="progress-container">
+                <input type="range" id="progressSlider" min="0" max="0" value="0" disabled
+                    oninput="seekFrame(this.value)">
+                <div class="time-label" id="timeLabel">00:00</div>
+            </div>
+        </div>
+
+        <!-- Camera Views -->
+        <div class="top-row">
+            <div class="camera-view">
+                <div class="camera-title">CAM IZQ</div>
+                <img id="imgIzq" src="" alt="Izquierda" />
+            </div>
+            <div class="camera-view">
+                <div class="camera-title">CAM CEN</div>
+                <img id="imgCen" src="" alt="Centro" />
+            </div>
+            <div class="camera-view">
+                <div class="camera-title">CAM DER</div>
+                <img id="imgDer" src="" alt="Derecha" />
+            </div>
+        </div>
+
+        <div class="middle-row">
+            <div class="panel chart-panel">
+                <h3 style="margin: 0 0 10px 0; font-size: 1rem; color: var(--accent);">Gráfica Dinámica: Profundidad (Z)
+                </h3>
+                <div style="position: relative; height: 90%; width: 100%;">
+                    <canvas id="depthChart"></canvas>
+                </div>
+            </div>
+            <div class="panel oven-grid-panel">
+                <h3 style="margin: 0 0 10px 0; font-size: 1rem; color: var(--success);">Estado del Horno (2D)</h3>
+                <div style="flex:1; position: relative;">
+                    <canvas id="ovenMapCanvas"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Right Sidebar: Report & Inertia -->
+    <div class="right-sidebar">
+        <h2>Inercia Térmica</h2>
+
+        <div class="stat-box">
+            <div class="stat-label">Constante Estimada (K)</div>
+            <div class="stat-value" id="valK">--</div>
+            <div style="font-size: 0.7rem; color: var(--text-muted);">segundos de bajada residual</div>
+        </div>
+
+        <div class="stat-box" style="border-color: var(--warning);">
+            <div class="stat-label">Separación Ideal Reflejo / D_stop</div>
+            <div class="stat-value" id="valDstop" style="color: var(--warning);">-- <span
+                    style="font-size: 1rem;">mm</span></div>
+        </div>
+
+        <div class="stat-box">
+            <div class="stat-label">Velocidad Máxima</div>
+            <div class="stat-value" id="valVmax">-- <span style="font-size: 1rem;">mm/s</span></div>
+        </div>
+
+        <h2>Reporte Frame</h2>
+        <div class="stat-box" style="padding: 10px;">
+            <div class="stat-label">Setpoint</div>
+            <div class="stat-value" id="valSetpoint" style="font-size: 1.5rem; color: var(--success);">--°C</div>
+        </div>
+        <div class="log-box" id="frameLog">Sin datos...</div>
+    </div>
+
+    <script>
+        // Data Structures
+        let availableFolders = [];
+        let simulationFrames = [];
+        let currentFrameIndex = 0;
+        let isPlaying = false;
+        let playInterval = null;
+        let ovenConfigResistors = [];
+
+        // Chart Instance
+        let chartInstance = null;
+
+        // Fetch available folders on load
+        async function loadFolders() {
+            try {
+                const res = await fetch('/api/sim_folders');
+                const data = await res.json();
+                if (data.success) {
+                    availableFolders = data.folders;
+                    const select = document.getElementById('selectFolder');
+                    select.innerHTML = '';
+                    availableFolders.forEach(f => {
+                        const opt = document.createElement('option');
+                        opt.value = f.name;
+                        opt.textContent = `${f.name} (${f.count} fotogramas)`;
+                        select.appendChild(opt);
+                    });
+                }
+            } catch (error) {
+                console.error("Error loading folders", error);
+                document.getElementById('selectFolder').innerHTML = '<option value="">Error cargando datos</option>';
+            }
+        }
+
+        window.onload = loadFolders;
+
+        // Calculation of Inertia
+        function calculateInertia() {
+            const mass = parseFloat(document.getElementById('inputMass').value) || 20;
+            const thickness = parseFloat(document.getElementById('inputThickness').value) || 5;
+            const lg = parseFloat(document.getElementById('inputLength').value) || 1200;
+            const wd = parseFloat(document.getElementById('inputWidth').value) || 800;
+
+            // Expected glass mass formula
+            const area = (lg / 1000) * (wd / 1000);
+            const expected_mass = area * thickness * 2.5; // roughly 2.5 kg per m2 per mm
+
+            // If user puts anomalous mass, we factor it, but mostly K scales with thickness.
+            const ratio = mass / (expected_mass || 1);
+            let k_est = thickness * 0.1 * ratio;
+
+            // Ensure minimum bounding
+            k_est = Math.max(0.1, Math.min(k_est, 1.5));
+
+            document.getElementById('valK').innerText = k_est.toFixed(2);
+            return k_est;
+        }
+
+        // Preparation phase
+        async function prepareSimulation() {
+            const folderName = document.getElementById('selectFolder').value;
+            if (!folderName) return alert("Seleccione una carpeta válida");
+
+            const folder = availableFolders.find(f => f.name === folderName);
+            if (!folder || folder.count === 0) return alert("Carpeta sin fotogramas");
+
+            const btn = document.getElementById('btnPrepare');
+            const indicator = document.getElementById('loadingIndicator');
+            const counter = document.getElementById('frameCounter');
+            btn.disabled = true;
+            indicator.style.display = 'block';
+
+            const posMode = document.getElementById('selectPosMode').value;
+            const deltaT = parseFloat(document.getElementById('inputDeltaT').value) || 120;
+
+            // Calculate K early
+            calculateInertia();
+
+            simulationFrames = [];
+
+            for (let i = 0; i < folder.prefixes.length; i++) {
+                counter.innerText = `${i + 1} / ${folder.count}`;
+                const prefix = folder.prefixes[i];
+
+                try {
+                    const res = await fetch('/api/analyze_sim_frame', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            folder: folderName,
+                            prefix: prefix,
+                            delta_t: (i === 0) ? null : deltaT, // first frame dt is null
+                            pos_mode: posMode,
+                            reset: (i === 0) // reset memory on first frame
+                        })
+                    });
+                    const data = await res.json();
+                    if (data.success) {
+                        simulationFrames.push({
+                            timeS: i * deltaT,
+                            images: data.images,
+                            status_msg: data.status_msg,
+                            off_switches: data.off_switches,
+                            target_setpoint: data.target_setpoint,
+                            chalks: data.global_chalks
+                        });
+                        if (data.oven_config) {
+                            ovenConfigResistors = data.oven_config;
+                        }
+                    } else {
+                        console.error("Error on frame", prefix, data.error);
+                    }
+                } catch (e) {
+                    console.error("API Error", e);
+                }
+            }
+
+            btn.disabled = false;
+            indicator.style.display = 'none';
+
+            if (simulationFrames.length > 0) {
+                initPlayer();
+                updateReportStats();
+            } else {
+                alert("No se pudieron procesar fotogramas.");
+            }
+        }
+
+        function initPlayer() {
+            const slider = document.getElementById('progressSlider');
+            slider.max = simulationFrames.length - 1;
+            slider.value = 0;
+            slider.disabled = false;
+            document.getElementById('btnPlayPause').disabled = false;
+
+            initChart();
+            renderFrame(0);
+        }
+
+        function togglePlay() {
+            const btn = document.getElementById('btnPlayPause');
+            if (isPlaying) {
+                clearInterval(playInterval);
+                isPlaying = false;
+                btn.innerText = '▶';
+                btn.style.backgroundColor = 'var(--success)';
+            } else {
+                if (currentFrameIndex >= simulationFrames.length - 1) {
+                    currentFrameIndex = -1; // restart
+                }
+                isPlaying = true;
+                btn.innerText = '⏸';
+                btn.style.backgroundColor = 'var(--warning)';
+                playInterval = setInterval(() => {
+                    currentFrameIndex++;
+                    if (currentFrameIndex >= simulationFrames.length) {
+                        togglePlay(); // auto stop
+                        currentFrameIndex = simulationFrames.length - 1;
+                    }
+                    document.getElementById('progressSlider').value = currentFrameIndex;
+                    renderFrame(currentFrameIndex);
+                }, 1000); // 1 second per frame in player
+            }
+        }
+
+        function seekFrame(idx) {
+            currentFrameIndex = parseInt(idx);
+            renderFrame(currentFrameIndex);
+        }
+
+        function renderFrame(idx) {
+            if (idx < 0 || idx >= simulationFrames.length) return;
+            const frame = simulationFrames[idx];
+
+            // Format time label
+            const totalS = frame.timeS;
+            const m = Math.floor(totalS / 60).toString().padStart(2, '0');
+            const s = (totalS % 60).toString().padStart(2, '0');
+            document.getElementById('timeLabel').innerText = `${m}:${s}`;
+
+            // Set images
+            document.getElementById('imgIzq').src = frame.images['CAM_IZQ'] ? `data:image/jpeg;base64,${frame.images['CAM_IZQ']}` : '';
+            document.getElementById('imgCen').src = frame.images['CAM_CEN'] ? `data:image/jpeg;base64,${frame.images['CAM_CEN']}` : '';
+            document.getElementById('imgDer').src = frame.images['CAM_DER'] ? `data:image/jpeg;base64,${frame.images['CAM_DER']}` : '';
+
+            // Update Log
+            document.getElementById('valSetpoint').innerText = `${frame.target_setpoint}°C`;
+            document.getElementById('frameLog').innerText = frame.status_msg;
+
+            // Draw Map and Chart
+            drawOvenMap(frame);
+            updateChartProgress(idx);
+        }
+
+        function drawOvenMap(frame) {
+            const canvas = document.getElementById('ovenMapCanvas');
+            const ctx = canvas.getContext('2d');
+
+            // Handle resize to fit container
+            const rect = canvas.parentNode.getBoundingClientRect();
+            canvas.width = rect.width;
+            canvas.height = rect.height;
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            const HORNO_WIDTH = 2900;
+            const HORNO_DEPTH = 2337;
+
+            // Draw resistors
+            ovenConfigResistors.forEach(r => {
+                const x1 = (r.x_range[0] / HORNO_WIDTH) * canvas.width;
+                const w = ((r.x_range[1] - r.x_range[0]) / HORNO_WIDTH) * canvas.width;
+
+                // Z axis is inverted visually (door at bottom)
+                const y1 = (r.z_range[0] / HORNO_DEPTH) * canvas.height;
+                const h = ((r.z_range[1] - r.z_range[0]) / HORNO_DEPTH) * canvas.height;
+
+                const isOff = frame.off_switches.includes(r.name);
+
+                ctx.fillStyle = isOff ? 'rgba(255, 71, 87, 0.4)' : 'rgba(46, 213, 115, 0.4)';
+                ctx.strokeStyle = isOff ? '#ff4757' : '#2ed573';
+                ctx.lineWidth = 1;
+
+                ctx.fillRect(x1, y1, w, h);
+                ctx.strokeRect(x1, y1, w, h);
+
+                // Label
+                ctx.fillStyle = '#fff';
+                ctx.font = '10px monospace';
+                const label = r.id.replace('TECHO_', 'T_');
+                ctx.fillText(label, x1 + 5, y1 + 15);
+            });
+
+            // Draw Chalks
+            frame.chalks.forEach(c => {
+                const cx = (c.gx / HORNO_WIDTH) * canvas.width;
+                const cy = (c.gz / HORNO_DEPTH) * canvas.height;
+
+                ctx.fillStyle = '#00d2d3';
+                ctx.beginPath();
+                ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = '#fff';
+                ctx.stroke();
+
+                if (c.ref_dist !== undefined && c.ref_dist !== null) {
+                    ctx.fillStyle = '#ffa502';
+                    ctx.fillText(`${c.ref_dist.toFixed(1)}mm`, cx + 8, cy + 4);
+                }
+            });
+        }
+
+        function initChart() {
+            const ctx = document.getElementById('depthChart').getContext('2d');
+            if (chartInstance) chartInstance.destroy();
+
+            // Extract history paths for a selection of chalks (usually 2 or 4)
+            // Group by ID
+            let ids = new Set();
+            simulationFrames.forEach(f => {
+                f.chalks.forEach(c => { if (c.ref_dist !== null) ids.add(c.id); });
+            });
+
+            const datasets = [];
+            const labels = simulationFrames.map(f => {
+                const m = Math.floor(f.timeS / 60).toString().padStart(2, '0');
+                const s = (f.timeS % 60).toString().padStart(2, '0');
+                return `${m}:${s}`;
+            });
+
+            // Colors for lines
+            const colors = ['#00d2d3', '#ffa502', '#2ed573', '#ff4757', '#a29bfe', '#ffeaa7'];
+            let cIdx = 0;
+
+            ids.forEach(id => {
+                const data = simulationFrames.map(f => {
+                    const c = f.chalks.find(ch => ch.id === id);
+                    return c && c.ref_dist !== null ? c.ref_dist : null;
+                });
+
+                datasets.push({
+                    label: id,
+                    data: data,
+                    borderColor: colors[cIdx % colors.length],
+                    backgroundColor: colors[cIdx % colors.length],
+                    borderWidth: 2,
+                    pointRadius: 3,
+                    tension: 0.3,
+                    spanGaps: true
+                });
+                cIdx++;
+            });
+
+            // Add progress line plugin
+            const progressLinePlugin = {
+                id: 'progressLine',
+                afterDraw: (chart) => {
+                    if (currentFrameIndex >= 0 && currentFrameIndex < chart.scales.x.max) {
+                        const ctx = chart.ctx;
+                        const x = chart.scales.x.getPixelForTick(currentFrameIndex);
+                        const topY = chart.scales.y.top;
+                        const bottomY = chart.scales.y.bottom;
+
+                        ctx.save();
+                        ctx.beginPath();
+                        ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+                        ctx.lineWidth = 2;
+                        ctx.setLineDash([5, 5]);
+                        ctx.moveTo(x, topY);
+                        ctx.lineTo(x, bottomY);
+                        ctx.stroke();
+                        ctx.restore();
+                    }
+                }
+            };
+
+            chartInstance = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: labels,
+                    datasets: datasets
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    color: '#e2e8f0',
+                    scales: {
+                        y: {
+                            reverse: true, // as depth approaches 0 it's lower visually
+                            title: { display: true, text: 'Distancia Reflejo (mm)', color: '#94a3b8' },
+                            grid: { color: '#334155' }
+                        },
+                        x: {
+                            title: { display: true, text: 'Tiempo', color: '#94a3b8' },
+                            grid: { color: '#334155' }
+                        }
+                    },
+                    plugins: {
+                        legend: { labels: { color: '#e2e8f0' } }
+                    }
+                },
+                plugins: [progressLinePlugin]
+            });
+        }
+
+        function updateChartProgress(idx) {
+            if (chartInstance) {
+                chartInstance.update('none'); // redraws to update line without animation
+            }
+        }
+
+        function updateReportStats() {
+            // Find Vmax and suggest Dstop
+            let vmax = 0;
+            simulationFrames.forEach(f => {
+                f.chalks.forEach(c => {
+                    if (c.velocity_mm_s && c.velocity_mm_s > vmax) vmax = c.velocity_mm_s;
+                });
+            });
+
+            document.getElementById('valVmax').innerText = vmax.toFixed(2);
+
+            const K = calculateInertia();
+            const minStop = 2.0; // Security margin from config
+            const dstop = minStop + (vmax * K);
+
+            document.getElementById('valDstop').innerText = dstop.toFixed(1);
+        }
+
+        // Add resize listener for canvas
+        window.addEventListener('resize', () => {
+            if (simulationFrames.length > 0) {
+                renderFrame(currentFrameIndex);
+            }
+        });
+
+    </script>
+</body>
+
+</html>
