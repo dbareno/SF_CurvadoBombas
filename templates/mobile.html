@@ -357,6 +357,15 @@
             <small style="color: #666; margin-top: 8px; display: block; font-size: 0.75em;">Define el tiempo
                 transcurrido entre fotos para el cálculo de velocidad.</small>
         </div>
+
+        <div style="margin-top: 15px;">
+            <label for="loteNumber"
+                style="display: block; color: #888; margin-bottom: 10px; font-size: 0.85em; text-transform: uppercase; letter-spacing: 1px;">
+                Número de Lote / Secuencia:
+            </label>
+            <input type="text" id="loteNumber" value="01"
+                style="width: 100%; padding: 12px; background: #222; color: #00d2d3; border: 1px solid #444; border-radius: 8px; font-size: 16px; font-weight: bold; outline: none; box-sizing: border-box;">
+        </div>
     </div>
 
     <!-- Camera Params Config -->
@@ -752,6 +761,7 @@
                     use_pos_rules: document.getElementById('usePosRules').checked,
                     pos_mode: document.getElementById('posModeSelect').value,
                     shutdown_untracked: document.getElementById('shutdownUntracked').checked,
+                    lote_number: document.getElementById('loteNumber').value,
                     ai_confidence_threshold: parseFloat(document.getElementById('aiConf').value) / 100.0,
                     validation_dt: (function () {
                         const val = document.getElementById('timeIntervalSelect').value;
