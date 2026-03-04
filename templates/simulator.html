@@ -182,6 +182,31 @@
             flex: 2;
         }
 
+        .chart-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            grid-template-rows: 1fr 1fr;
+            gap: 15px;
+            height: 100%;
+            box-sizing: border-box;
+        }
+
+        .chart-container {
+            position: relative;
+            background: rgba(0, 0, 0, 0.3);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 10px;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .chart-title {
+            font-size: 0.8rem;
+            margin: 0 0 10px 0;
+            text-align: center;
+        }
+
         /* Player Controls */
         .controls-bar {
             background-color: var(--panel-bg);
@@ -381,11 +406,38 @@
         </div>
 
         <div class="middle-row">
-            <div class="panel chart-panel">
-                <h3 style="margin: 0 0 10px 0; font-size: 1rem; color: var(--accent);">Gráfica Dinámica: Profundidad (Z)
-                </h3>
-                <div style="position: relative; height: 90%; width: 100%;">
-                    <canvas id="depthChart"></canvas>
+            <div class="panel chart-panel" style="min-height: 500px;">
+                <div class="chart-grid">
+                    <!-- Quadrant 1 -->
+                    <div class="chart-container">
+                        <div class="chart-title" style="color: var(--accent);">1. Distancias Relativas (Z)</div>
+                        <div style="position: relative; flex: 1; width: 100%;">
+                            <canvas id="depthChart"></canvas>
+                        </div>
+                    </div>
+                    <!-- Quadrant 2 -->
+                    <div class="chart-container">
+                        <div class="chart-title" style="color: var(--warning);">2. Velocidades de Acercamiento</div>
+                        <div style="position: relative; flex: 1; width: 100%;">
+                            <canvas id="velocityChart"></canvas>
+                        </div>
+                    </div>
+                    <!-- Quadrant 3 -->
+                    <div class="chart-container" style="border-style: dashed;">
+                        <div class="chart-title" style="color: var(--text-muted);">3. Curva de Precalentamiento</div>
+                        <div
+                            style="display: flex; align-items: center; justify-content: center; flex: 1; color: var(--border); font-size: 0.9rem;">
+                            [ Próxima Integración ]
+                        </div>
+                    </div>
+                    <!-- Quadrant 4 -->
+                    <div class="chart-container" style="border-style: dashed;">
+                        <div class="chart-title" style="color: var(--danger);">4. Curva del Ciclo Térmico</div>
+                        <div
+                            style="display: flex; align-items: center; justify-content: center; flex: 1; color: var(--border); font-size: 0.9rem;">
+                            [ Próxima Integración ]
+                        </div>
+                    </div>
                 </div>
             </div>
             <div class="panel oven-grid-panel">
@@ -437,6 +489,7 @@
 
         // Chart Instance
         let chartInstance = null;
+        let velocityChartInstance = null;
 
         // Fetch available folders on load
         async function loadFolders() {
@@ -679,8 +732,11 @@
         }
 
         function initChart() {
-            const ctx = document.getElementById('depthChart').getContext('2d');
+            const ctx1 = document.getElementById('depthChart').getContext('2d');
+            const ctx2 = document.getElementById('velocityChart').getContext('2d');
+
             if (chartInstance) chartInstance.destroy();
+            if (velocityChartInstance) velocityChartInstance.destroy();
 
             // Extract history paths for a selection of chalks (usually 2 or 4)
             // Group by ID
@@ -689,7 +745,8 @@
                 f.chalks.forEach(c => { if (c.ref_dist !== null) ids.add(c.id); });
             });
 
-            const datasets = [];
+            const datasetsZ = [];
+            const datasetsV = [];
             const labels = simulationFrames.map(f => {
                 const m = Math.floor(f.timeS / 60).toString().padStart(2, '0');
                 const s = (f.timeS % 60).toString().padStart(2, '0');
@@ -701,14 +758,19 @@
             let cIdx = 0;
 
             ids.forEach(id => {
-                const data = simulationFrames.map(f => {
+                const dataZ = simulationFrames.map(f => {
                     const c = f.chalks.find(ch => ch.id === id);
                     return c && c.ref_dist !== null ? c.ref_dist : null;
                 });
 
-                datasets.push({
+                const dataV = simulationFrames.map(f => {
+                    const c = f.chalks.find(ch => ch.id === id);
+                    return c && c.velocity_mm_s !== undefined ? c.velocity_mm_s : null;
+                });
+
+                datasetsZ.push({
                     label: id,
-                    data: data,
+                    data: dataZ,
                     borderColor: colors[cIdx % colors.length],
                     backgroundColor: colors[cIdx % colors.length],
                     borderWidth: 2,
@@ -716,6 +778,18 @@
                     tension: 0.3,
                     spanGaps: true
                 });
+
+                datasetsV.push({
+                    label: id,
+                    data: dataV,
+                    borderColor: colors[(cIdx + 1) % colors.length], // slightly offset color
+                    backgroundColor: colors[(cIdx + 1) % colors.length],
+                    borderWidth: 2,
+                    pointRadius: 3,
+                    tension: 0.3,
+                    spanGaps: true
+                });
+
                 cIdx++;
             });
 
@@ -742,11 +816,11 @@
                 }
             };
 
-            chartInstance = new Chart(ctx, {
+            chartInstance = new Chart(ctx1, {
                 type: 'line',
                 data: {
                     labels: labels,
-                    datasets: datasets
+                    datasets: datasetsZ
                 },
                 options: {
                     responsive: true,
@@ -755,16 +829,44 @@
                     scales: {
                         y: {
                             reverse: true, // as depth approaches 0 it's lower visually
-                            title: { display: true, text: 'Distancia Reflejo (mm)', color: '#94a3b8' },
+                            title: { display: true, text: 'Z (mm)', color: '#94a3b8' },
                             grid: { color: '#334155' }
                         },
                         x: {
-                            title: { display: true, text: 'Tiempo', color: '#94a3b8' },
+                            display: false,
                             grid: { color: '#334155' }
                         }
                     },
                     plugins: {
-                        legend: { labels: { color: '#e2e8f0' } }
+                        legend: { display: false }
+                    }
+                },
+                plugins: [progressLinePlugin]
+            });
+
+            velocityChartInstance = new Chart(ctx2, {
+                type: 'line',
+                data: {
+                    labels: labels,
+                    datasets: datasetsV
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    color: '#e2e8f0',
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            title: { display: true, text: 'V (mm/s)', color: '#94a3b8' },
+                            grid: { color: '#334155' }
+                        },
+                        x: {
+                            display: false,
+                            grid: { color: '#334155' }
+                        }
+                    },
+                    plugins: {
+                        legend: { display: false }
                     }
                 },
                 plugins: [progressLinePlugin]
@@ -772,9 +874,8 @@
         }
 
         function updateChartProgress(idx) {
-            if (chartInstance) {
-                chartInstance.update('none'); // redraws to update line without animation
-            }
+            if (chartInstance) chartInstance.update('none');
+            if (velocityChartInstance) velocityChartInstance.update('none');
         }
 
         function updateReportStats() {

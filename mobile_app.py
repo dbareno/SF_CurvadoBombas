@@ -453,6 +453,9 @@ def analyze_sim_frame():
                     # Update camera params briefly (using existing setup)
                     analyzer.camera_id = cam
                     analyzer.pos_mode = pos_mode
+                    control_config = chalk_mapper.config.get('control_params', {})
+                    analyzer.position_rules = control_config.get('position_rules', {})
+                    analyzer.use_pos_rules = (pos_mode != 'IA')
                     
                     res_img = analyzer.analyze(frame, task_type='general', view_depth=False, validation_dt=delta_t)
                     
