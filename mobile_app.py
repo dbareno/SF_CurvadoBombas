@@ -56,6 +56,10 @@ except Exception as e:
 def index():
     return render_template('mobile.html')
 
+@app.route('/simulator')
+def simulator():
+    return render_template('simulator.html')
+
 @app.route('/get_config')
 def get_config():
     return jsonify(chalk_mapper.config)
@@ -358,6 +362,136 @@ def reset_mapping():
     try:
         chalk_mapper.reset_memory()
         return jsonify({'success': True, 'message': 'Memoria del mapa reiniciada correctamente.'})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)})
+
+@app.route('/api/sim_folders', methods=['GET'])
+def sim_folders():
+    sim_data_path = os.path.join(os.getcwd(), 'logs', 'sim_data')
+    os.makedirs(sim_data_path, exist_ok=True)
+    
+    folders = []
+    try:
+        for f in os.listdir(sim_data_path):
+            f_path = os.path.join(sim_data_path, f)
+            if os.path.isdir(f_path):
+                images = [img for img in os.listdir(f_path) if img.lower().endswith(('.png', '.jpg', '.jpeg'))]
+                prefixes = set()
+                for img in images:
+                    name_without_ext = img.rsplit('.', 1)[0]
+                    # Attempt to extract prefix: 'seq01_CAM_IZQ' -> 'seq01'
+                    parts = name_without_ext.split('_CAM_')
+                    if len(parts) > 1:
+                        prefixes.add(parts[0])
+                    else:
+                        # Fallback simply to the name
+                        prefixes.add(name_without_ext)
+                if prefixes:
+                    folders.append({
+                        'name': f,
+                        'count': len(prefixes),
+                        'prefixes': sorted(list(prefixes))
+                    })
+        return jsonify({'success': True, 'folders': folders})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)})
+
+@app.route('/api/analyze_sim_frame', methods=['POST'])
+def analyze_sim_frame():
+    try:
+        data = request.json
+        folder = data.get('folder')
+        prefix = data.get('prefix')
+        delta_t = data.get('delta_t', 120)
+        pos_mode = data.get('pos_mode', 'IA')
+        reset = data.get('reset', False)
+        
+        if reset:
+            chalk_mapper.reset_memory()
+            
+        sim_data_path = os.path.join(os.getcwd(), 'logs', 'sim_data', folder)
+        cams = ['CAM_IZQ', 'CAM_CEN', 'CAM_DER']
+        results = {}
+        
+        global_status_msg = "ESPERANDO TIZAS..."
+        global_off_switches = []
+        global_target_setpoint = 600
+        global_chalk_data = []
+        
+        chalk_mapper.reload_config()
+        analyzer = analyzers.get('tizas')
+        
+        if not analyzer:
+             return jsonify({'success': False, 'error': 'Analyzer Tizas not initialized'})
+             
+        for cam in cams:
+            img_path = None
+            for ext in ['.jpg', '.jpeg', '.png']:
+                p = os.path.join(sim_data_path, f"{prefix}_CAM_{cam.split('_')[1]}{ext}")
+                if os.path.exists(p):
+                    img_path = p
+                    break
+                # fallback for just prefix_cam
+                p2 = os.path.join(sim_data_path, f"{prefix}_{cam}{ext}")
+                if os.path.exists(p2):
+                    img_path = p2
+                    break
+                    
+            if img_path:
+                frame = cv2.imread(img_path)
+                if frame is not None:
+                    # Update camera params briefly (using existing setup)
+                    analyzer.camera_id = cam
+                    analyzer.pos_mode = pos_mode
+                    
+                    res_img = analyzer.analyze(frame, task_type='general', view_depth=False, validation_dt=delta_t)
+                    
+                    chalks_data = []
+                    h, w = frame.shape[:2]
+                    if hasattr(analyzer, 'detections') and analyzer.detections:
+                        for i, det in enumerate(analyzer.detections):
+                            cnt = det.get('contour')
+                            if cnt is None: continue
+                            M = cv2.moments(cnt)
+                            cx = int(M["m10"] / M["m00"]) if M["m00"] != 0 else 0
+                            z_depth = float(det.get('z_depth', 0.0))
+                            chalks_data.append({
+                                'id': i+1, 
+                                'x_map': float(cx/w), 
+                                'z_mm': z_depth, 
+                                'y_map': float(min(z_depth/2000.0, 1.0))
+                            })
+                    
+                    reflections_data = []
+                    if hasattr(analyzer, 'distances'):
+                        for idx1, idx2, dist_px, p1, p2 in analyzer.distances:
+                            dist_mm_val = float(analyzer.get_mm_distance_for_pair(dist_px, idx1, idx2, frame.shape))
+                            reflections_data.append({
+                                'pair': (int(idx1), int(idx2)),
+                                'dist_mm': dist_mm_val
+                            })
+                    
+                    off_switches, status_msg, global_chalks, extra_data = chalk_mapper.determine_switches_to_off(
+                        chalks_data, reflections_data, camera_id=cam, pos_mode=pos_mode, validation_dt=delta_t
+                    )
+                    
+                    _, buffer = cv2.imencode('.jpg', res_img)
+                    results[cam] = base64.b64encode(buffer).decode('utf-8')
+                    
+                    global_status_msg = status_msg
+                    global_off_switches = off_switches
+                    global_target_setpoint = extra_data.get('target_setpoint', 600)
+                    global_chalk_data = global_chalks
+
+        return jsonify({
+            'success': True,
+            'images': results,
+            'status_msg': global_status_msg,
+            'off_switches': global_off_switches,
+            'target_setpoint': global_target_setpoint,
+            'global_chalks': global_chalk_data,
+            'oven_config': chalk_mapper.config['resistors']
+        })
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)})
 
