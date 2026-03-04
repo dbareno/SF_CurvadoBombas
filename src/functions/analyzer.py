@@ -65,6 +65,7 @@ class BaseAnalyzer:
         # Parametros de Control (Defaults)
         self.thermal_inertia_constant = 0.5
         self.min_stop_distance_mm = 2.0
+        self.final_threshold_mm = 4.0
         self.approach_setpoint = 540
         self.work_setpoint = 600
         self.min_recovery_velocity_mm_s = 0.1
@@ -78,6 +79,7 @@ class BaseAnalyzer:
         """Actualiza parámetros de control dinámicamente."""
         if 'thermal_inertia_constant' in kwargs: self.thermal_inertia_constant = kwargs['thermal_inertia_constant']
         if 'min_stop_distance_mm' in kwargs: self.min_stop_distance_mm = kwargs['min_stop_distance_mm']
+        if 'final_threshold_mm' in kwargs: self.final_threshold_mm = kwargs['final_threshold_mm']
         if 'approach_setpoint' in kwargs: self.approach_setpoint = kwargs['approach_setpoint']
         if 'work_setpoint' in kwargs: self.work_setpoint = kwargs['work_setpoint']
         if 'min_recovery_velocity_mm_s' in kwargs: self.min_recovery_velocity_mm_s = kwargs['min_recovery_velocity_mm_s']
@@ -86,10 +88,11 @@ class BaseAnalyzer:
         if 'ai_confidence_threshold' in kwargs: self.ai_confidence_threshold = kwargs['ai_confidence_threshold']
 
     def calculate_braking_distance(self):
-        """Calcula la distancia de seguridad: D_stop = D_min + (v * k_inertia)."""
+        """Calcula la distancia de seguridad: s_stop = d_final + d_seguridad + (v * k_inertia)."""
         # Asumimos velocidad positiva si la distancia está disminuyendo (vidrio cayendo)
         effective_velocity = max(0, self.current_velocity_mm_s)
-        self.braking_distance_mm = self.min_stop_distance_mm + (effective_velocity * self.thermal_inertia_constant)
+        # s_stop debe ser relativo a la meta final para que el frenado ocurra ANTES de llegar
+        self.braking_distance_mm = self.final_threshold_mm + self.min_stop_distance_mm + (effective_velocity * self.thermal_inertia_constant)
         return self.braking_distance_mm
     def _get_contour_center(self, contour):
         """Obtiene el centro (cx, cy) de un contorno usando momentos."""
