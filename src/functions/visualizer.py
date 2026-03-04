@@ -60,7 +60,7 @@ def draw_contours_and_labels(image: np.ndarray,
             elif "ON" in upper_lbl: color = (0, 255, 0)
             else: color = (255, 255, 0)
 
-            cv2.putText(output, label_str, (cX - 20, cY), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
+            cv2.putText(output, label_str, (cX - 20, cY - 15), cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1, cv2.LINE_AA)
             
     return output
 
@@ -77,13 +77,16 @@ def draw_distance_lines(image: np.ndarray,
         
         midpoint = ((p1[0] + p2[0])//2, (p1[1] + p2[1])//2)
         
-        #Fondo negro para texto
-        (tw, th), _ = cv2.getTextSize(text_str, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
-        cv2.rectangle(output, (midpoint[0], midpoint[1] - th - 5), (midpoint[0] + tw, midpoint[1] + 5), (0,0,0), -1)
+        # Desplazar el texto un poco a la derecha de la línea para evitar solapamiento con Z:nnnmm
+        text_pos = (midpoint[0] + 15, midpoint[1])
         
-        #Texto Verde
-        cv2.putText(output, text_str, midpoint,
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+        # Fondo negro para texto
+        (tw, th), _ = cv2.getTextSize(text_str, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
+        cv2.rectangle(output, (text_pos[0], text_pos[1] - th - 5), (text_pos[0] + tw, text_pos[1] + 5), (0,0,0), -1)
+        
+        # Texto Verde
+        cv2.putText(output, text_str, text_pos,
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 0), 1, cv2.LINE_AA)
                     
     return output
 

@@ -30,7 +30,11 @@ except ImportError:
 # Importar motor de profundidad
 try:
     from src.functions.depth_estimator import DepthEstimator
-except ImportError:
+except ImportError as e:
+    print(f"DEBUG: ImportError loading DepthEstimator: {e}")
+    DepthEstimator = None
+except Exception as e:
+    print(f"DEBUG: Unexpected error loading DepthEstimator: {e}")
     DepthEstimator = None
 
 class BaseAnalyzer:
@@ -64,6 +68,11 @@ class BaseAnalyzer:
         self.approach_setpoint = 540
         self.work_setpoint = 600
         self.min_recovery_velocity_mm_s = 0.1
+        self.pos_mode = "IA"
+        self.position_rules = {}
+        self.ai_confidence_threshold = 0.5 # Default fallback
+        self.camera_id = "CAM_PILOTO"
+        self.use_pos_rules = False
 
     def update_control_params(self, **kwargs):
         """Actualiza parámetros de control dinámicamente."""
@@ -72,6 +81,9 @@ class BaseAnalyzer:
         if 'approach_setpoint' in kwargs: self.approach_setpoint = kwargs['approach_setpoint']
         if 'work_setpoint' in kwargs: self.work_setpoint = kwargs['work_setpoint']
         if 'min_recovery_velocity_mm_s' in kwargs: self.min_recovery_velocity_mm_s = kwargs['min_recovery_velocity_mm_s']
+        if 'position_rules' in kwargs: self.position_rules = kwargs['position_rules']
+        if 'pos_mode' in kwargs: self.pos_mode = kwargs['pos_mode']
+        if 'ai_confidence_threshold' in kwargs: self.ai_confidence_threshold = kwargs['ai_confidence_threshold']
 
     def calculate_braking_distance(self):
         """Calcula la distancia de seguridad: D_stop = D_min + (v * k_inertia)."""
@@ -115,7 +127,15 @@ class BaseAnalyzer:
         """
         Calcular mm usando parámetros de cámara o mapa de profundidad.
         """
-        # 1. Metodo Base: Tamaño de Referencia Local
+        # 0. Metodo Detección: Usar profundidad ya calibrada por calibrate_with_depth_map
+        if not self.use_fixed_depth and idx1 < len(self.detections) and idx2 < len(self.detections):
+            z1 = self.detections[idx1].get('z_depth')
+            z2 = self.detections[idx2].get('z_depth')
+            if z1 is not None and z2 is not None:
+                avg_local_z = (z1 + z2) / 2.0
+                return self.pixels_to_mm(dist_px, image_shape, distance_mm_override=avg_local_z)
+
+        # 1. Metodo Base: Tamaño de Referencia Local (Ancho conocido de la tiza)
         if not self.use_fixed_depth and self.known_width_mm and self.known_width_mm > 0:
             if idx1 < len(self.contours) and idx2 < len(self.contours):
                  _, _, w1, _ = cv2.boundingRect(self.contours[idx1])
@@ -123,27 +143,6 @@ class BaseAnalyzer:
                  avg_px = (w1 + w2) / 2.0
                  if avg_px > 0:
                      return dist_px * (self.known_width_mm / avg_px)
-
-        # 2. Metodo IA: Compensación por Profundidad Local
-        if not self.use_fixed_depth and self.depth_map is not None and self.cam_distance_mm > 0:
-            h_map, w_map = self.depth_map.shape
-            pts = []
-            for idx in [idx1, idx2]:
-                cx, cy = self._get_contour_center(self.contours[idx])
-                pts.append((max(0, min(w_map-1, cx)), max(0, min(h_map-1, cy))))
-            
-            val1 = self.depth_map[pts[0][1], pts[0][0]]
-            val2 = self.depth_map[pts[1][1], pts[1][0]]
-            avg_local_val = (val1 + val2) / 2.0
-            center_val = self.depth_map[h_map//2, w_map//2]
-            
-            if avg_local_val > 0 and center_val > 0:
-                is_metric = getattr(self.depth_engine, 'is_metric', False)
-                if is_metric:
-                    local_dist = self.cam_distance_mm * (avg_local_val / center_val)
-                else:
-                    local_dist = self.cam_distance_mm * (center_val / avg_local_val)
-                return self.pixels_to_mm(dist_px, image_shape, distance_mm_override=local_dist)
 
         # Metodo Fallback: Pinhole Global
         adjusted_dist_px = max(0, dist_px + self.metrology_offset_px)
@@ -157,7 +156,18 @@ class BaseAnalyzer:
             text = f"{dist_mm:.1f}mm" if dist_mm > 0 else f"{dist_px:.0f}px"
             lines_to_draw.append((p1, p2, text))
             
-        img_out = viz.draw_contours_and_labels(image, self.contours, self.detections, draw_classes)
+        # En modos estáticos, ocultar profundidad de objetos sin pareja (evita ruido de 351mm etc)
+        display_detections = self.detections
+        static_modes = ["VERTICAL", "HORIZONTAL", "LATERALES_4", "LATERALES_2"]
+        if self.pos_mode in static_modes:
+            display_detections = []
+            for det in self.detections:
+                d = det.copy()
+                if not d.get('is_standardized', False):
+                    d['z_depth'] = None
+                display_detections.append(d)
+
+        img_out = viz.draw_contours_and_labels(image, self.contours, display_detections, draw_classes)
         img_out = viz.draw_distance_lines(img_out, lines_to_draw)
         return img_out
 
@@ -199,6 +209,80 @@ class BaseAnalyzer:
                         break
             if not conflict: final_distances.append(cand)
         self.distances = final_distances
+        
+        # --- RE-CALIBRACIÓN POR REGLAS DE POSICIÓN (RANKING RELATIVO) ---
+        if self.use_pos_rules and self.pos_mode != "IA":
+            # 1. Agrupar Detecciones por Proximidad en X (Columnas Lógicas)
+            # Priorizamos las parejas ya identificadas por el motor de distancias
+            paired_indices = set()
+            logical_entities = []
+            
+            # Incorporar parejas geométricas primero
+            for p in self.distances:
+                idx1, idx2 = p[0], p[1]
+                paired_indices.add(idx1)
+                paired_indices.add(idx2)
+                avg_z = (self.detections[idx1].get('z_depth', 0) + self.detections[idx2].get('z_depth', 0)) / 2.0
+                logical_entities.append({'indices': [idx1, idx2], 'avg_z': avg_z})
+            
+            # Agrupar huérfanos por proximidad en X (más tolerante para laterales)
+            unprocessed_orphans = [i for i in range(len(self.detections)) if i not in paired_indices]
+            
+            while unprocessed_orphans:
+                base_idx = unprocessed_orphans.pop(0)
+                base_det = self.detections[base_idx]
+                M = cv2.moments(base_det['contour'])
+                bx = M["m10"] / M["m00"] if M["m00"] > 0 else 0
+                
+                current_group = [base_idx]
+                to_remove = []
+                for idx in unprocessed_orphans:
+                    other_det = self.detections[idx]
+                    Mo = cv2.moments(other_det['contour'])
+                    ox = Mo["m10"] / Mo["m00"] if Mo["m00"] > 0 else 0
+                    
+                    # Umbral aumentado a 100px para tolerar inclinación lateral y linterna
+                    if abs(bx - ox) < 100: 
+                        current_group.append(idx)
+                        to_remove.append(idx)
+                
+                for r_idx in to_remove:
+                    unprocessed_orphans.remove(r_idx)
+                
+                avg_z = sum(self.detections[i].get('z_depth', 0) for i in current_group) / len(current_group)
+                logical_entities.append({'indices': current_group, 'avg_z': avg_z})
+            
+            # 2. Ordenar Entes por proximidad (Ranking)
+            logical_entities.sort(key=lambda x: x['avg_z'], reverse=True)
+            
+            # 3. Asignar Profundidades Estándar
+            if self.pos_mode == "VERTICAL":
+                lat_rules = self.position_rules.get("VERTICAL_DOBLE", [780, 1500])
+            elif self.pos_mode in ["LATERALES_4", "LATERALES_2"]:
+                lat_rules = self.position_rules.get(self.pos_mode, [610, 810])
+            else: # HORIZONTAL
+                lat_rules = [self.position_rules.get("HORIZONTAL", 1150)]
+
+            for i, ent in enumerate(logical_entities):
+                # Si hay más objetos detectados que reglas definidas, NO estandarizar el resto
+                if i < len(lat_rules):
+                    std_z = lat_rules[i]
+                    for idx in ent['indices']:
+                        self.detections[idx]['z_depth'] = std_z
+                        self.detections[idx]['is_standardized'] = True
+                        if len(ent['indices']) == 1: self.detections[idx]['is_orphan'] = True
+                else:
+                    # Objetos fuera de ranking mantienen su profundidad IA real
+                    for idx in ent['indices']:
+                        self.detections[idx]['is_standardized'] = False
+
+            else: # HORIZONTAL
+                std_z = self.position_rules.get("HORIZONTAL", 1150)
+                for p in self.distances:
+                    self.detections[p[0]]['z_depth'] = std_z
+                    self.detections[p[1]]['z_depth'] = std_z
+                    self.detections[p[0]]['is_standardized'] = True
+                    self.detections[p[1]]['is_standardized'] = True
 
         # Lógica de Control Predictivo
         if image_shape and self.distances:
@@ -300,17 +384,26 @@ class BaseAnalyzer:
                 det['z_depth'] = (self.cam_distance_mm * self.depth_factor) + self.depth_bias_mm
                 continue
                 
-            # MODO 1: AUTO-FONDO (Calculado arriba)
-            if self.use_background_anchoring and avg_const is not None:
-                cx, cy = self._get_contour_center(cnt)
-                val = self._get_depth_average(cx, cy)
-                if val > 0:
+            # FALLBACK O IA ESTÁNDAR:
+            cx, cy = self._get_contour_center(cnt)
+            val = self._get_depth_average(cx, cy)
+            
+            if val > 0:
+                if avg_const:
                     z_est = (val * avg_const) if is_metric else (avg_const / val)
-                    det['z_depth'] = (z_est * self.depth_factor) + self.depth_bias_mm
-                    continue
+                else:
+                    # Fallback: Usar cam_distance_mm como referencia en el centro
+                    h_m, w_m = self.depth_map.shape
+                    c_val = self.depth_map[h_m//2, w_m//2]
+                    if c_val > 0:
+                        z_est = self.cam_distance_mm * (val / c_val) if is_metric else self.cam_distance_mm * (c_val / val)
+                    else:
+                        z_est = self.cam_distance_mm
+            else:
+                z_est = self.cam_distance_mm
 
-            # FALLBACK: Si nada está activo o falla la IA, usar la distancia base
-            det['z_depth'] = (self.cam_distance_mm * self.depth_factor) + self.depth_bias_mm
+            # ASIGNACIÓN DE PROFUNDIDAD ESTIMADA (Como base para ranking o métrica)
+            det['z_depth'] = (z_est * self.depth_factor) + self.depth_bias_mm
 
     def get_depth_map_image(self, target_shape=None, original_image=None):
         return viz.visualize_depth_map(self.depth_map, target_shape, original_image)
@@ -345,6 +438,8 @@ class RoboflowAnalyzer(BaseAnalyzer):
             for pred in results['predictions']:
                 class_name = pred.get('class', 'unknown')
                 confidence = pred.get('confidence', 0.0)
+                if confidence < self.ai_confidence_threshold:
+                    continue
                 pts = [[int(p['x']), int(p['y'])] for p in pred.get('points', [])]
                 if pts:
                     cnt = np.array(pts, dtype=np.int32).reshape(-1, 1, 2)

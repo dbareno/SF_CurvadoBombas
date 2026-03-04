@@ -38,7 +38,7 @@ class ChalkMappingSystem:
         #2. Inicializar Analizador
         if method == 'roboflow':
             api_key = api_key or os.environ.get("ROBOFLOW_API_KEY", "YOUR_API_KEY")
-            self.analyzer = RoboflowAnalyzer(api_key=api_key, model_id="horno2/7")
+            self.analyzer = RoboflowAnalyzer(api_key=api_key, model_id="horno2/8")
         else:
             self.analyzer = ContourAnalyzer()
             
@@ -244,6 +244,19 @@ class ChalkMappingSystem:
                 zones.append(xr)
         return zones
 
+    def get_last_state(self):
+        """Retorna el último estado calculado de tizas (para cuando estamos en modo resistencias)."""
+        dec = self.global_state["last_decision"]
+        
+        # Recuperar tizas consolidadas de todas las cámaras
+        all_chalks = []
+        for cam_id, data in self.global_state["cameras"].items():
+            # Nota: Esto es una simplificación, en producción se usaría el ranking global
+            # Pero para visualización basta con los chalks de memoria
+            all_chalks.extend(data.get("chalks", []))
+            
+        return dec.get("off_list", []), dec.get("status_msg", ""), all_chalks, dec.get("extra_data", {})
+
     def reset_memory(self):
         """Limpia manualmente la memoria de todas las cámaras."""
         print("--- Reiniciando Memoria del Mapa Global ---")
@@ -300,126 +313,143 @@ class ChalkMappingSystem:
         # El usuario indica que Tiza y Reflejo son "una sola cosa una encima de otra".
         # Solo procesamos PARES validados por el analyzer.
         
-        all_chalks_unfiltered = []
-        
+        # 2. CONSOLIDACIÓN GLOBAL (Anti-Fantasmas)
+        # Recolectamos todos los pares de todas las cámaras primero
+        all_raw_pairs = []
         for cam_id, data in self.global_state["cameras"].items():
-            # data["chalks"] tiene la lista cruda
-            # data["reflections"] tiene identificadores de pares: {'pair': (idx1, idx2), 'dist_mm': ...}
-            
             raw_chalks = data["chalks"]
             raw_refs = data["reflections"]
-            
             if not raw_chalks: continue
 
-            # Procesamos cada PAR como una entidad única
             for k, ref in enumerate(raw_refs):
                 idx1, idx2 = ref['pair']
                 if idx1 >= len(raw_chalks) or idx2 >= len(raw_chalks): continue
+                c1, c2 = raw_chalks[idx1], raw_chalks[idx2]
                 
-                c1 = raw_chalks[idx1]
-                c2 = raw_chalks[idx2]
+                # Coordenadas locales promedio
+                lx = (c1['x_map'] + c2['x_map']) / 2.0
+                lz = (c1['z_mm'] + c2['z_mm']) / 2.0
                 
-                # ID ÚNICO GLOBAL: {CAM_ID}_P{Index}
-                unique_id = f"{cam_id}_P{k+1}"
+                # Proyección global inicial (usando IA para Z)
+                gx, gz = self.map_to_global(cam_id, lx, lz)
                 
-                # POSICIÓN PROMEDIO (Centro del par)
-                # Usamos el promedio de sus coordenadas para ubicarlo en el mapa
-                avg_x_map = (c1['x_map'] + c2['x_map']) / 2.0
-                avg_z_mm_cam = (c1['z_mm'] + c2['z_mm']) / 2.0 # Distancia a cámara promedio (solo para mapeo Z)
-                
-                # DETERMINAR POSICIÓN Z SEGÚN REGLA ESTÁTICA
-                override_gz = None
-                if pos_mode == "HORIZONTAL":
-                    override_gz = 1150 # Regla 1: Pieza horizontal de puerta a puerta
-                elif pos_mode == "VERTICAL":
-                    # Regla 2: 780mm (frente) o 1500mm (centro/fondo)
-                    # Usamos el z_mm de cámara (cam distance) como pivote para decidir
-                    override_gz = 780 if avg_z_mm_cam < 1100 else 1500
-                
-                # Mapear al Horno Global
-                gx, gz = self.map_to_global(cam_id, avg_x_map, avg_z_mm_cam, override_gz=override_gz)
-                
-                # ENTIDAD LÓGICA
-                pair_entity = {
-                    'id': unique_id,
+                all_raw_pairs.append({
                     'cam_id': cam_id,
                     'gx': gx,
-                    'gz': gz,
-                    'ref_dist': ref['dist_mm'], # La "Diferencia" entre tiza y reflejo es la métrica clave
-                    'x_map': avg_x_map, # Guardamos para tracking visual si se requiere
-                    'velocity_mm_s': 0.0 # Placeholder
-                }
+                    'gz_ia': gz, # Profundidad errónea de la IA
+                    'lx': lx,
+                    'lz': lz,
+                    'ref_dist': ref['dist_mm'],
+                    'cam_pair_idx': k
+                })
+
+        if not all_raw_pairs:
+            self.current_setpoint = work_sp
+            self.cooling_mode = False
+            final_msg_early = "ESPERANDO TIZAS...\n" + get_res_state_string()
+            self.global_state["last_decision"] = {
+                "off_list": [],
+                "status_msg": final_msg_early,
+                "extra_data": {'target_setpoint': work_sp, 'cooling_mode': False}
+            }
+            return [], final_msg_early, [], {'target_setpoint': work_sp}
+
+        # 3. FUSIÓN POR COLUMNA (X)
+        # Agrupamos detecciones que están en el mismo canal vertical (X similar)
+        # Esto evita que dos cámaras viendo la misma tiza la cuenten como dos.
+        consolidated_columns = []
+        for p in sorted(all_raw_pairs, key=lambda x: x['gx']):
+            merged = False
+            for col in consolidated_columns:
+                # Si está a menos de 200mm en X, asumimos que es la misma línea de tizas
+                if abs(p['gx'] - col['avg_gx']) < 200:
+                    col['pairs'].append(p)
+                    col['avg_gx'] = sum(x['gx'] for x in col['pairs']) / len(col['pairs'])
+                    merged = True
+                    break
+            if not merged:
+                consolidated_columns.append({'avg_gx': p['gx'], 'pairs': [p]})
+
+        # 4. RANKING Y ASIGNACIÓN ESTÁNDAR POR COLUMNA
+        global_chalks = []
+        for col in consolidated_columns:
+            # Dentro de cada "columna" de tizas, las ordenamos por Z (IA) para decidir orden
+            # Aunque el valor sea malo, el orden relativo suele ser estable
+            # Invertido: Mayor valor = más cerca de la cámara (Frente)
+            pairs_in_col = sorted(col['pairs'], key=lambda x: x['gz_ia'], reverse=True)
+            
+            # Sin embargo, como varias cámaras pueden ver el mismo par, 
+            # primero deduplicamos los pares dentro de la columna por su Z_IA (si están muy cerca en Z)
+            unique_pairs_in_col = []
+            for p in pairs_in_col:
+                is_dup = False
+                for up in unique_pairs_in_col:
+                    if abs(p['gz_ia'] - up['gz_ia']) < 150: # 15cm de margen para error de IA
+                        is_dup = True
+                        # Quedarse con la mejor vista (la que esté más centrada en su cámara)
+                        if abs(p['lx'] - 0.5) < abs(up['lx'] - 0.5):
+                            unique_pairs_in_col.remove(up)
+                            unique_pairs_in_col.append(p)
+                        break
+                if not is_dup: unique_pairs_in_col.append(p)
+            
+            # Ahora sí, ranking final sobre tizas únicas en esta columna
+            unique_pairs_in_col.sort(key=lambda x: x['gz_ia'], reverse=True)
+            
+            for i, p in enumerate(unique_pairs_in_col):
+                # Aplicar Regla de Posición
+                override_gz = None
+                rules = self.config['control_params'].get('position_rules', {})
+                if pos_mode == "HORIZONTAL":
+                    override_gz = rules.get("HORIZONTAL", 1150)
+                elif pos_mode == "VERTICAL":
+                    lat_rules = rules.get("VERTICAL_DOBLE", [780, 1500])
+                    override_gz = lat_rules[i] if i < len(lat_rules) else lat_rules[-1]
+                elif pos_mode in ["LATERALES_4", "LATERALES_2"]:
+                    lat_rules = rules.get(pos_mode, [610, 810])
+                    override_gz = lat_rules[i] if i < len(lat_rules) else lat_rules[-1]
                 
-                # --- CÁLCULO DE VELOCIDAD (Para este Par Específico) ---
-                # Buscamos este mismo ID en el historial de la cámara
-                prev_cam_data = self.camera_history.get(cam_id)
+                # 4.1 CÁLCULO DE VELOCIDAD INDIVIDUAL
+                velocity = 0.0
+                prev_cam_data = self.camera_history.get(p['cam_id'])
                 if prev_cam_data:
-                    current_time = self.global_state["cameras"][cam_id]["timestamp"]
-                    
-                    # Priorizar validation_dt si el usuario seleccionó un intervalo manual
-                    if validation_dt is not None:
-                        dt = validation_dt
-                    else:
-                        dt = current_time - prev_cam_data["timestamp"]
+                    current_time = self.global_state["cameras"][p['cam_id']]["timestamp"]
+                    dt = validation_dt if validation_dt is not None else (current_time - prev_cam_data["timestamp"])
                     
                     if dt > 0:
-                        # Buscar pareja anterior por proximidad geometrica (el ID numérico puede cambiar si detecta menos tizas)
+                        # Buscar pareja anterior por proximidad en X local
                         best_match = None
-                        min_d = 0.15 # 15% de ancho de pantalla de tolerancia
-                        
-                        for prev_p in prev_cam_data["pairs"]:
-                            # Distancia en el mapa X (La tiza cae vertical, X no cambia mucho)
-                            d_x = abs(avg_x_map - prev_p['x_map'])
-                            if d_x < min_d:
-                                min_d = d_x
+                        min_dx = 0.15 # 15% de tolerancia
+                        for prev_p in prev_cam_data.get("pairs", []):
+                            dx = abs(p['lx'] - prev_p.get('x_map', 0))
+                            if dx < min_dx:
+                                min_dx = dx
                                 best_match = prev_p
                         
                         if best_match:
-                            # VELOCIDAD DE APROXIMACIÓN (Cambio en ref_dist)
-                            # Si ref_dist disminuye -> se acercan -> vidrio curvando/cayendo? 
-                            # Asumimos velocidad positiva = cambio absoluto o dirección de curvado
-                            # User: "velocidad de aproximación ... y su reflejo"
-                            # v = (Dist_Prev - Dist_Curr) / dt
-                            # Si antes 50mm, ahora 40mm -> Recorrió 10mm -> V > 0
-                            
-                            v = (best_match['ref_dist'] - pair_entity['ref_dist']) / dt
-                            pair_entity['velocity_mm_s'] = v
-                
-                all_chalks_unfiltered.append(pair_entity)
+                            velocity = (best_match['ref_dist'] - p['ref_dist']) / dt
 
-        # Actualizar Historial con los PARES procesados (no raw chalks)
-        # Esto reemplaza la lógica anterior de historial
+                # Re-proyectar con la distancia estándar
+                gx, gz = self.map_to_global(p['cam_id'], p['lx'], p['lz'], override_gz=override_gz)
+                
+                pair_final = {
+                    'id': f"{p['cam_id']}_P{p['cam_pair_idx']+1}",
+                    'gx': gx,
+                    'gz': gz,
+                    'ref_dist': p['ref_dist'],
+                    'x_map': p['lx'], # Guardar para el siguiente frame
+                    'velocity_mm_s': velocity
+                }
+                global_chalks.append(pair_final)
+
+        # 5. ACTUALIZAR HISTORIAL DE CÁMARAS
         for cam_id in self.global_state["cameras"]:
-             # Reconstruir lista de pares para guardar
-             if cam_id not in self.camera_history: self.camera_history[cam_id] = {"pairs": [], "timestamp": 0}
-             
-             # Filtramos los de esta camara recien creados
-             current_pairs = [p for p in all_chalks_unfiltered if p['cam_id'] == cam_id]
-             
-             if current_pairs: # Solo actualizamos si hubo detección, para no borrar memoria con vacíos
-                 import copy
+             current_pairs = [c for c in global_chalks if c['id'].startswith(cam_id)]
+             if current_pairs:
                  self.camera_history[cam_id] = {
-                    "pairs": copy.deepcopy(current_pairs),
+                    "pairs": current_pairs,
                     "timestamp": self.global_state["cameras"][cam_id]["timestamp"]
                  }
-
-        if not all_chalks_unfiltered:
-            self.current_setpoint = work_sp
-            self.cooling_mode = False
-            return [], "ESPERANDO TIZAS...\n" + get_res_state_string(), [], {'target_setpoint': work_sp}
-
-        # 3. LIMPIEZA DE DUPLICADOS (Punto 5 cont.)
-        # Reducimos el umbral de duplicado a 50mm para que tizas cercanas no se borren entre sí
-        final_global_chalks = []
-        for c in sorted(all_chalks_unfiltered, key=lambda x: (x['ref_dist'] is None, x['ref_dist'])):
-            is_dup = False
-            for fc in final_global_chalks:
-                if ((c['gx'] - fc['gx'])**2 + (c['gz'] - fc['gz'])**2)**0.5 < 50:
-                    is_dup = True
-                    break
-            if not is_dup: final_global_chalks.append(c)
-
-        global_chalks = final_global_chalks
         
         # 4. PUNTO 1: Gestión de Inicio (Sin Reflejos)
         has_reflections = any(c['ref_dist'] is not None for c in global_chalks)
@@ -667,7 +697,19 @@ class ChalkMappingSystem:
             final_status_reports.append(f"{r_label}: {detailed_statuses[r['id']]}")
 
         final_msg = f"{phase_name} ({self.current_setpoint}C) | " + " | ".join(final_status_reports)
-        return sorted(list(off_list)), f"{final_msg}\n{get_res_state_string()}", global_chalks, {'target_setpoint': self.current_setpoint, 'cooling_mode': False}
+        
+        final_off_list = sorted(list(off_list))
+        extra_data = {'target_setpoint': self.current_setpoint, 'cooling_mode': False}
+        
+        # PERSISTENCIA: Guardar esta decisión para cuando el usuario cambie a modo Resistencias
+        full_status_msg = f"{final_msg}\n{get_res_state_string()}"
+        self.global_state["last_decision"] = {
+            "off_list": final_off_list,
+            "status_msg": full_status_msg,
+            "extra_data": extra_data
+        }
+        
+        return final_off_list, full_status_msg, global_chalks, extra_data
 
     def visualize_oven_map(self, global_chalks):
         """Muestra la ubicación de las tizas en el mapa global del horno."""
