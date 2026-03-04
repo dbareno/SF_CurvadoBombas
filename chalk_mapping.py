@@ -65,6 +65,7 @@ class ChalkMappingSystem:
         self.analyzer.update_control_params(
             thermal_inertia_constant=self.config['control_params'].get('thermal_inertia_constant', 0.5),
             min_stop_distance_mm=self.config['control_params'].get('min_stop_distance_mm', 2.0),
+            final_threshold_mm=self.config['control_params'].get('final_threshold_mm', 4.0),
             work_setpoint=self.current_setpoint,
             approach_setpoint=self.config['control_params'].get('approach_setpoint', 540),
             min_recovery_velocity_mm_s=self.config['control_params'].get('min_recovery_velocity_mm_s', 0.1)
@@ -153,6 +154,7 @@ class ChalkMappingSystem:
         self.analyzer.update_control_params(
             thermal_inertia_constant=p.get('thermal_inertia_constant', 0.5),
             min_stop_distance_mm=p.get('min_stop_distance_mm', 2.0),
+            final_threshold_mm=p.get('final_threshold_mm', 4.0),
             work_setpoint=p.get('work_setpoint', 600),
             approach_setpoint=p.get('approach_setpoint', 540),
             min_recovery_velocity_mm_s=p.get('min_recovery_velocity_mm_s', 0.1)
@@ -498,8 +500,8 @@ class ChalkMappingSystem:
         for c in global_chalks:
             v_c = c.get('velocity_mm_s', 0.0)
             eff_v_c = max(0, v_c)
-            # Distancia de frenado personalizada para esta tiza
-            c['personal_braking_dist'] = min_stop + (eff_v_c * k_inertia)
+            # Distancia de frenado personalizada por tiza: s_stop = Meta + Seguridad + (V * K)
+            c['personal_braking_dist'] = final_thresh + min_stop + (eff_v_c * k_inertia)
             
             if c.get('ref_dist') is not None:
                 if c['ref_dist'] <= c['personal_braking_dist']:
