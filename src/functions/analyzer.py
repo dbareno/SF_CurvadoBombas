@@ -406,6 +406,9 @@ class BaseAnalyzer:
                 z_est = self.cam_distance_mm
 
             # ASIGNACIÓN DE PROFUNDIDAD ESTIMADA (Como base para ranking o métrica)
+            # Limitar a la profundidad máxima física del horno (2337mm) para evitar división por números muy cercanos a cero
+            z_est = max(0.0, min(z_est, self.max_depth_limit_mm))
+            
             det['z_depth'] = (z_est * self.depth_factor) + self.depth_bias_mm
 
     def get_depth_map_image(self, target_shape=None, original_image=None):
