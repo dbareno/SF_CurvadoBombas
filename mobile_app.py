@@ -135,14 +135,22 @@ def analyze():
         if mode == 'resistencias':
              frame = cv2.rotate(frame, cv2.ROTATE_90_CLOCKWISE)
 
+        #--- LOGGING PARAMS ---
+        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        lote_num = data.get('lote_number', '01')
+        camera_id = data.get('camera_id', 'CAM_PILOTO')
+
         #LOGGING: Guardar captura para dataset o depuración
         try:
-            timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+            # Nombre de archivo solicitado: fecha_hora_numero_camara
+            # Ejemplo: 20240304_110500_01_CAM_IZQ.jpg
+            filename = f"{timestamp}_{lote_num}_{camera_id}.jpg"
+
             # Selección de carpeta destino según el modo
             subfolder = "captures_muletillas" if mode == 'resistencias' else "captures"
             log_path = os.path.join(os.getcwd(), "logs", subfolder)
             os.makedirs(log_path, exist_ok=True)
-            cv2.imwrite(os.path.join(log_path, f"cap_{timestamp}.jpg"), frame)
+            cv2.imwrite(os.path.join(log_path, filename), frame)
         except Exception as log_e:
             print(f"Error logging image: {log_e}")
 
@@ -313,8 +321,9 @@ def analyze():
             os.makedirs(processed_log_path, exist_ok=True)
             
             # Prefijo dinámico para identificar rápido muletillas
-            prefix = "muletilla_" if mode == 'resistencias' else "proc_"
-            cv2.imwrite(os.path.join(processed_log_path, f"{prefix}{timestamp}.jpg"), res_img)
+            proc_prefix = "muletilla_" if mode == 'resistencias' else "proc_"
+            proc_filename = f"{proc_prefix}{timestamp}_{lote_num}_{camera_id}.jpg"
+            cv2.imwrite(os.path.join(processed_log_path, proc_filename), res_img)
         except Exception as log_proc_e:
             print(f"Error logging processed image: {log_proc_e}")
         
@@ -330,7 +339,8 @@ def analyze():
                   try:
                       depth_log_path = os.path.join(os.getcwd(), "logs", "depth_maps")
                       os.makedirs(depth_log_path, exist_ok=True)
-                      cv2.imwrite(os.path.join(depth_log_path, f"depth_{timestamp}.jpg"), depth_img)
+                      depth_filename = f"depth_{timestamp}_{lote_num}_{camera_id}.jpg"
+                      cv2.imwrite(os.path.join(depth_log_path, depth_filename), depth_img)
                   except Exception as log_depth_e:
                       print(f"Error logging depth map: {log_depth_e}")
         
