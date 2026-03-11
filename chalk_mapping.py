@@ -416,20 +416,34 @@ class ChalkMappingSystem:
                 prev_cam_data = self.camera_history.get(p['cam_id'])
                 if prev_cam_data:
                     current_time = self.global_state["cameras"][p['cam_id']]["timestamp"]
-                    dt = validation_dt if validation_dt is not None else (current_time - prev_cam_data["timestamp"])
                     
-                    if dt > 0:
-                        # Buscar pareja anterior por proximidad en X local
+                    # Si el historial tiene el mismo timestamp, ya calculamos la velocidad 
+                    # de esta cámara en este mismo "macro-ciclo" (falso frame). ¡Reutilizar!
+                    if current_time == prev_cam_data["timestamp"]:
                         best_match = None
-                        min_dx = 0.15 # 15% de tolerancia
+                        min_dx = 0.15
                         for prev_p in prev_cam_data.get("pairs", []):
                             dx = abs(p['lx'] - prev_p.get('x_map', 0))
                             if dx < min_dx:
                                 min_dx = dx
                                 best_match = prev_p
-                        
                         if best_match:
-                            velocity = (best_match['ref_dist'] - p['ref_dist']) / dt
+                            velocity = best_match.get('velocity_mm_s', 0.0)
+                    else:
+                        dt = validation_dt if validation_dt is not None else (current_time - prev_cam_data["timestamp"])
+                        if dt > 0:
+                            # Buscar pareja anterior por proximidad en X local
+                            best_match = None
+                            min_dx = 0.15 # 15% de tolerancia
+                            for prev_p in prev_cam_data.get("pairs", []):
+                                dx = abs(p['lx'] - prev_p.get('x_map', 0))
+                                if dx < min_dx:
+                                    min_dx = dx
+                                    best_match = prev_p
+                            
+                            if best_match:
+                                # Velocidad positiva hacia abajo (cuando ref_dist disminuye)
+                                velocity = (best_match['ref_dist'] - p['ref_dist']) / dt
 
                 # Re-proyectar con la distancia estándar
                 gx, gz = self.map_to_global(p['cam_id'], p['lx'], p['lz'], override_gz=override_gz)
@@ -444,14 +458,16 @@ class ChalkMappingSystem:
                 }
                 global_chalks.append(pair_final)
 
-        # 5. ACTUALIZAR HISTORIAL DE CÁMARAS
-        for cam_id in self.global_state["cameras"]:
-             current_pairs = [c for c in global_chalks if c['id'].startswith(cam_id)]
-             if current_pairs:
-                 self.camera_history[cam_id] = {
+        # 5. ACTUALIZAR HISTORIAL DE CÁMARA ACTUAL (Solo para el siguiente frame real)
+        # Solo actualizamos la historia de LA cámara que se está enviando en esta llamada
+        # para no "picar" el cálculo de velocidad de las otras cámaras en el mismo ciclo (IZQ/CEN/DER)
+        if camera_id in self.global_state["cameras"]:
+            current_pairs = [c for c in global_chalks if c['id'].startswith(camera_id)]
+            if current_pairs:
+                self.camera_history[camera_id] = {
                     "pairs": current_pairs,
-                    "timestamp": self.global_state["cameras"][cam_id]["timestamp"]
-                 }
+                    "timestamp": self.global_state["cameras"][camera_id]["timestamp"]
+                }
         
         # 4. PUNTO 1: Gestión de Inicio (Sin Reflejos)
         has_reflections = any(c['ref_dist'] is not None for c in global_chalks)
