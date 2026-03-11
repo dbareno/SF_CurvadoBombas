@@ -547,18 +547,20 @@
             </div>
 
             <!-- Heat Curve Placeholders -->
-            <div class="tile tile-heat-pre">
+            <div class="tile tile-heat-pre" id="tileChartHeatPre">
                 <div class="tile-header">
                     <span style="color: var(--text-muted);">Grafica Precalentamiento</span>
+                    <button class="btn-zoom" onclick="toggleZoom('tileChartHeatPre')">⛶</button>
                 </div>
                 <div class="tile-content">
                     <canvas id="heatPreChart"></canvas>
                 </div>
             </div>
 
-            <div class="tile tile-heat-cycle">
+            <div class="tile tile-heat-cycle" id="tileChartHeatCycle">
                 <div class="tile-header">
                     <span style="color: var(--danger);">Grafica Curvado</span>
+                    <button class="btn-zoom" onclick="toggleZoom('tileChartHeatCycle')">⛶</button>
                 </div>
                 <div class="tile-content">
                     <canvas id="heatCycleChart"></canvas>
@@ -715,6 +717,8 @@
                 window.dispatchEvent(new Event('resize'));
                 if (chartInstance) chartInstance.resize();
                 if (velocityChartInstance) velocityChartInstance.resize();
+                if (heatPreChartInstance) heatPreChartInstance.resize();
+                if (heatCycleChartInstance) heatCycleChartInstance.resize();
             }, 400);
         }
 
@@ -800,11 +804,21 @@
                 const trData = await trRes.json();
                 console.log("Thermal data received:", trData);
                 if (trData.success) {
-                    thermalData = trData;
-                    initThermalCharts(); // Draw immediately
+                    if (trData.preheat.labels.length === 0 && trData.bending.labels.length === 0) {
+                        console.warn("Thermal data is empty for the selected range.");
+                        document.getElementById('frameLog').innerText = "Ciclo Térmico: No se encontraron datos en el rango seleccionado.";
+                    } else {
+                        thermalData = trData;
+                        initThermalCharts(); // Draw immediately
+                        document.getElementById('frameLog').innerText = "Ciclo Térmico cargado correctamente.";
+                    }
+                } else {
+                    console.error("Error fetching thermal cycle:", trData.error);
+                    alert("Error en Ciclo Térmico: " + trData.error);
                 }
             } catch (e) {
                 console.error("Error fetching thermal cycle", e);
+                alert("Error de conexión al cargar Ciclo Térmico.");
             }
 
             btn.disabled = false;
