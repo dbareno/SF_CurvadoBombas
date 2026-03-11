@@ -61,26 +61,39 @@ def thermal_cycle():
                 }
             })
 
-        # Helper to get numeric values, prioritizing a column named 'DATO'
+        # Helper to get numeric values, prioritizing columns like 'DATO' or 'VALOR'
         def get_vals(df):
             if df.empty: return []
-            # Favor 'DATO' if present, otherwise any non-time column
+            
             target_col = None
+            # 1. Look for explicit matches (priority list)
+            data_candidates = ['DATO', 'VALOR', 'VALUE', 'TEMP', 'TEMPERATURA', 'DATA']
             for c in df.columns:
-                if c.upper() == 'DATO':
+                if c.upper() in data_candidates:
                     target_col = c
                     break
             
+            # 2. If not found, pick first column that doesn't look like time
             if not target_col:
-                cols = [c for c in df.columns if c.upper() != 'TIEMPO']
+                time_keywords = ['TIEMPO', 'FECHA', 'TIMESTAMP', 'TIME', 'DATE', 'HORA']
+                cols = [c for c in df.columns if not any(tk in c.upper() for tk in time_keywords)]
                 if cols: target_col = cols[0]
             
+            # 3. Last fallback
+            if not target_col and len(df.columns) > 0:
+                target_col = df.columns[0]
+            
             if not target_col: return []
+
+            print(f"[DEBUG] Extracting values from column: {target_col}")
             
             # Convert to float list, replacing non-numeric with 0
             res = []
             for val in df[target_col].tolist():
                 try:
+                    if val is None:
+                        res.append(0.0)
+                        continue
                     if isinstance(val, str):
                         val = val.replace(',', '.')
                     res.append(float(val))
@@ -90,12 +103,35 @@ def thermal_cycle():
 
         def get_labels(df):
             if df.empty: return []
+            
+            target_col = None
+            # 1. Look for explicit matches
+            time_candidates = ['TIEMPO', 'FECHA', 'TIMESTAMP', 'TIME', 'DATE', 'HORA']
+            for c in df.columns:
+                if c.upper() in time_candidates:
+                    target_col = c
+                    break
+            
+            # 2. Fallback: Search for any column containing time-related words
+            if not target_col:
+                for c in df.columns:
+                    if any(tk in c.upper() for tk in time_candidates):
+                        target_col = c
+                        break
+            
+            # 3. Last fallback: pick first col
+            if not target_col and len(df.columns) > 0:
+                target_col = df.columns[0]
+                
+            if not target_col: return []
+
+            print(f"[DEBUG] Extracting labels from column: {target_col}")
             # Return HH:MM:SS for brevity
-            return [x.strftime('%H:%M:%S') if hasattr(x, 'strftime') else str(x) for x in df['TIEMPO'].tolist()]
+            return [x.strftime('%H:%M:%S') if hasattr(x, 'strftime') else str(x) for x in df[target_col].tolist()]
 
         # Bending (Curvado)
-        q_bd_ctrl = f"SELECT DATO, TIEMPO FROM Hornos_2_Curvado_TemperaturaControl WHERE TIEMPO BETWEEN '{t_ini_bd}' AND '{t_fin_bd}' ORDER BY TIEMPO"
-        q_bd_sp   = f"SELECT DATO, TIEMPO FROM Hornos_2_Curvado_TemperaturaSetpoint WHERE TIEMPO BETWEEN '{t_ini_bd}' AND '{t_fin_bd}' ORDER BY TIEMPO"
+        q_bd_ctrl = f"SELECT * FROM Hornos_2_Curvado_TemperaturaControl WHERE TIEMPO BETWEEN '{t_ini_bd}' AND '{t_fin_bd}' ORDER BY TIEMPO"
+        q_bd_sp   = f"SELECT * FROM Hornos_2_Curvado_TemperaturaSetpoint WHERE TIEMPO BETWEEN '{t_ini_bd}' AND '{t_fin_bd}' ORDER BY TIEMPO"
         print(f"\n[DEBUG] Bending Control Query: {q_bd_ctrl}")
         print(f"[DEBUG] Bending Setpoint Query: {q_bd_sp}")
         
@@ -104,8 +140,8 @@ def thermal_cycle():
         print(f"[DEBUG] Bending Results -> Control: {len(df_bd_ctrl)} rows, Setpoint: {len(df_bd_sp)} rows")
 
         # Preheat (PC3)
-        q_ph_ctrl = f"SELECT DATO, TIEMPO FROM Hornos_2_PC3_TemperaturaControl WHERE TIEMPO BETWEEN '{t_ini_ph}' AND '{t_fin_ph}' ORDER BY TIEMPO"
-        q_ph_sp   = f"SELECT DATO, TIEMPO FROM Hornos_2_PC3_TemperaturaSetpoint WHERE TIEMPO BETWEEN '{t_ini_ph}' AND '{t_fin_ph}' ORDER BY TIEMPO"
+        q_ph_ctrl = f"SELECT * FROM Hornos_2_PC3_TemperaturaControl WHERE TIEMPO BETWEEN '{t_ini_ph}' AND '{t_fin_ph}' ORDER BY TIEMPO"
+        q_ph_sp   = f"SELECT * FROM Hornos_2_PC3_TemperaturaSetpoint WHERE TIEMPO BETWEEN '{t_ini_ph}' AND '{t_fin_ph}' ORDER BY TIEMPO"
         print(f"\n[DEBUG] Preheat Control Query: {q_ph_ctrl}")
         print(f"[DEBUG] Preheat Setpoint Query: {q_ph_sp}")
         
