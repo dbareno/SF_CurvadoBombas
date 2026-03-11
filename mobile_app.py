@@ -21,8 +21,114 @@ import os
 from flask import Flask, render_template, request, jsonify
 from src.functions.analyzer import ContourAnalyzer, RTDETRAnalyzer, RoboflowAnalyzer
 from chalk_mapping import ChalkMappingSystem
+from src.functions.sql_utilities import SqlUtilities
 
 app = Flask(__name__)
+
+@app.route('/api/thermal_cycle')
+def thermal_cycle():
+    try:
+        t_ini_ph = request.args.get('t_inicio_preheat', "").replace('T', ' ')
+        t_fin_ph = request.args.get('t_fin_preheat', "").replace('T', ' ')
+        t_ini_bd = request.args.get('t_inicio_bending', "").replace('T', ' ')
+        t_fin_bd = request.args.get('t_fin_bending', "").replace('T', ' ')
+
+        # Append :00 if missing (datetime-local usually omits seconds)
+        def fix_ts(ts):
+            if ts and len(ts) == 16: return ts + ":00"
+            return ts
+
+        t_ini_ph = fix_ts(t_ini_ph)
+        t_fin_ph = fix_ts(t_fin_ph)
+        t_ini_bd = fix_ts(t_ini_bd)
+        t_fin_bd = fix_ts(t_fin_bd)
+
+        if not all([t_ini_ph, t_fin_ph, t_ini_bd, t_fin_bd]):
+            # Real-looking dummy labels and values
+            lbs = [f"00:{str(x).padStart(2,'0')}:00" for x in range(0, 60, 5)]
+            return jsonify({
+                'success': True,
+                'is_dummy': True,
+                'preheat': {
+                    'labels': lbs, 
+                    'control':  [25, 80, 150, 280, 400, 520, 580, 600, 605, 600, 600, 600],
+                    'setpoint': [25, 90, 160, 290, 410, 530, 590, 600, 600, 600, 600, 600]
+                },
+                'bending': {
+                    'labels': lbs, 
+                    'control':  [600, 605, 610, 608, 605, 600, 595, 590, 580, 570, 550, 520],
+                    'setpoint': [600, 610, 610, 610, 610, 610, 600, 590, 580, 570, 550, 530]
+                }
+            })
+
+        # Helper to get numeric values, prioritizing a column named 'DATO'
+        def get_vals(df):
+            if df.empty: return []
+            # Favor 'DATO' if present, otherwise any non-time column
+            target_col = None
+            for c in df.columns:
+                if c.upper() == 'DATO':
+                    target_col = c
+                    break
+            
+            if not target_col:
+                cols = [c for c in df.columns if c.upper() != 'TIEMPO']
+                if cols: target_col = cols[0]
+            
+            if not target_col: return []
+            
+            # Convert to float list, replacing non-numeric with 0
+            res = []
+            for val in df[target_col].tolist():
+                try:
+                    if isinstance(val, str):
+                        val = val.replace(',', '.')
+                    res.append(float(val))
+                except (ValueError, TypeError):
+                    res.append(0.0)
+            return res
+
+        def get_labels(df):
+            if df.empty: return []
+            # Return HH:MM:SS for brevity
+            return [x.strftime('%H:%M:%S') if hasattr(x, 'strftime') else str(x) for x in df['TIEMPO'].tolist()]
+
+        # Bending (Curvado)
+        q_bd_ctrl = f"SELECT DATO, TIEMPO FROM Hornos_2_Curvado_TemperaturaControl WHERE TIEMPO BETWEEN '{t_ini_bd}' AND '{t_fin_bd}' ORDER BY TIEMPO"
+        q_bd_sp   = f"SELECT DATO, TIEMPO FROM Hornos_2_Curvado_TemperaturaSetpoint WHERE TIEMPO BETWEEN '{t_ini_bd}' AND '{t_fin_bd}' ORDER BY TIEMPO"
+        print(f"\n[DEBUG] Bending Control Query: {q_bd_ctrl}")
+        print(f"[DEBUG] Bending Setpoint Query: {q_bd_sp}")
+        
+        df_bd_ctrl = SqlUtilities.get_database_mtto(q_bd_ctrl)
+        df_bd_sp   = SqlUtilities.get_database_mtto(q_bd_sp)
+        print(f"[DEBUG] Bending Results -> Control: {len(df_bd_ctrl)} rows, Setpoint: {len(df_bd_sp)} rows")
+
+        # Preheat (PC3)
+        q_ph_ctrl = f"SELECT DATO, TIEMPO FROM Hornos_2_PC3_TemperaturaControl WHERE TIEMPO BETWEEN '{t_ini_ph}' AND '{t_fin_ph}' ORDER BY TIEMPO"
+        q_ph_sp   = f"SELECT DATO, TIEMPO FROM Hornos_2_PC3_TemperaturaSetpoint WHERE TIEMPO BETWEEN '{t_ini_ph}' AND '{t_fin_ph}' ORDER BY TIEMPO"
+        print(f"\n[DEBUG] Preheat Control Query: {q_ph_ctrl}")
+        print(f"[DEBUG] Preheat Setpoint Query: {q_ph_sp}")
+        
+        df_ph_ctrl = SqlUtilities.get_database_mtto(q_ph_ctrl)
+        df_ph_sp   = SqlUtilities.get_database_mtto(q_ph_sp)
+        print(f"[DEBUG] Preheat Results -> Control: {len(df_ph_ctrl)} rows, Setpoint: {len(df_ph_sp)} rows\n")
+
+        return jsonify({
+            'success': True,
+            'is_dummy': False,
+            'preheat': {
+                'labels':   get_labels(df_ph_ctrl),
+                'control':  get_vals(df_ph_ctrl),
+                'setpoint': get_vals(df_ph_sp)
+            },
+            'bending': {
+                'labels':   get_labels(df_bd_ctrl),
+                'control':  get_vals(df_bd_ctrl),
+                'setpoint': get_vals(df_bd_sp)
+            }
+        })
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)})
 
 #---CONFIG---
 ROBOFLOW_API_KEY = "DTjjEXbFlgaVAQiTA8Ys" #Clave de API proporcionada
@@ -503,7 +609,9 @@ def analyze_sim_frame():
             'off_switches': global_off_switches,
             'target_setpoint': global_target_setpoint,
             'global_chalks': global_chalk_data,
-            'oven_config': chalk_mapper.config['resistors']
+            'oven_config': chalk_mapper.config['resistors'],
+            'camera_config': chalk_mapper.config['cameras'],
+            'full_config': chalk_mapper.config
         })
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)})
