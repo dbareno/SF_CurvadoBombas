@@ -18,9 +18,10 @@ class MongoConnector:
         #    Ajusta la ruta relativa según la ubicación de este archivo.
         ruta_env = os.path.join(
             os.path.dirname(__file__),
-            "..",  # si este módulo está en functions/, sube un nivel
-            "data_loader",  # carpeta donde guardas tu .env
-            "mongo.env",  # nombre de tu archivo .env para Mongo
+            "..",
+            "..",  # Sube a la raíz del proyecto
+            "data_loader",
+            "mongo.env",
         )
         if os.path.isfile(ruta_env):
             load_dotenv(ruta_env, override=True)
