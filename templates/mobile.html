@@ -290,6 +290,57 @@
             color: #ff9f43;
             border-color: rgba(255, 159, 67, 0.2);
         }
+
+        /* Mobile Focus / Zoom */
+        .focus-mode {
+            position: fixed !important;
+            top: 0 !important;
+            left: 0 !important;
+            width: 100vw !important;
+            height: 100vh !important;
+            z-index: 10000 !important;
+            background: #000 !important;
+            display: flex !important;
+            flex-direction: column !important;
+            justify-content: center !important;
+            align-items: center !important;
+            padding: 0 !important;
+            margin: 0 !important;
+        }
+
+        .focus-mode img,
+        .focus-mode canvas {
+            width: 100% !important;
+            height: auto !important;
+            max-height: 90vh !important;
+            object-fit: contain !important;
+        }
+
+        .close-focus {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            background: rgba(255, 255, 255, 0.2);
+            color: white;
+            border: none;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            font-size: 20px;
+            cursor: pointer;
+            z-index: 10001;
+            display: none;
+        }
+
+        .focus-mode .close-focus {
+            display: block;
+        }
+
+        /* Oven Map Glow */
+        #ovenMapCanvas {
+            box-shadow: 0 0 20px rgba(46, 213, 115, 0.1);
+            transition: all 0.3s ease;
+        }
     </style>
 </head>
 
@@ -484,8 +535,9 @@
 
     <div class="result-container">
         <!-- SECCIÓN 1: ANÁLISIS DE PAPEL CERÁMICO (TIZAS) -->
-        <div id="tizasBox" class="section-box" style="border-color: #00d2d333;">
+        <div id="tizasBox" class="section-box" style="border-color: #00d2d333;" onclick="toggleFocus('tizas')">
             <span class="section-title title-tizas">1. Análisis de Papel Cerámico</span>
+            <button class="close-focus">✕</button>
 
             <img id="resultImg" alt="Processed Image"
                 style="width: 100%; border-radius: 8px; border: 2px solid #00d2d366; display: block; background: #000;">
@@ -508,8 +560,9 @@
         </div>
 
         <!-- SECCIÓN 2: ESTADO DEL HORNO Y MAPA -->
-        <div id="hornoBox" class="section-box" style="border-color: #2ed57333;">
+        <div id="hornoBox" class="section-box" style="border-color: #2ed57333;" onclick="toggleFocus('horno')">
             <span class="section-title title-horno">2. Estado del Horno & Mapa 2D</span>
+            <button class="close-focus">✕</button>
 
             <div id="setpointContainer"
                 style="margin: 10px 0; display: none; align-items: center; justify-content: center; gap: 10px;">
@@ -543,8 +596,10 @@
 
         <!-- SECCIÓN 3: ESTADO FÍSICO (MULETILLAS) -->
         <div id="resistenciaResultContainer" class="section-box"
-            style="display: none; border-color: #ff9f43; flex-direction: column; align-items: center;">
+            style="display: none; border-color: #ff9f43; flex-direction: column; align-items: center;"
+            onclick="toggleFocus('resistencia')">
             <span class="section-title title-resistencias">3. Estado Físico Muletillas</span>
+            <button class="close-focus">✕</button>
             <div style="width: 100%; display: flex; flex-direction: column; align-items: center; gap: 10px;">
                 <img id="resistenciaImg"
                     style="width: 100%; border-radius: 8px; border: 1px solid #ff9f43; display: none;">
@@ -937,7 +992,9 @@
                         // Draw Oven Map (Siempre visible si hay una configuración de horno)
                         if (data.oven_config) {
                             document.getElementById('ovenMapContainer').style.display = 'block';
-                            drawOvenMap(data.global_chalks || [], data.oven_config, data.off_switches || [], data.camera_config, data.active_camera, data.full_config);
+                            // 4. Update Oven Map
+                            lastMapData = [data.global_chalks, data.oven_config, data.off_switches, data.camera_config, data.active_camera, data.full_config];
+                            drawOvenMap(...lastMapData);
                         }
 
                         log("Análisis completado.");
@@ -952,7 +1009,40 @@
                 });
         }
 
-        function drawOvenMap(chalks, resistors, offSwitches, cameras, activeCamId, fullConfig) {
+        let lastMapData = null;
+
+        function toggleFocus(type) {
+            let elId = '';
+            if (type === 'tizas') elId = 'tizasBox';
+            else if (type === 'horno') elId = 'hornoBox';
+            else if (type === 'resistencia') elId = 'resistenciaResultContainer';
+
+            const el = document.getElementById(elId);
+            if (!el) return;
+            const isClosing = el.classList.contains('focus-mode');
+
+            // Remove from all
+            document.querySelectorAll('.section-box').forEach(sb => sb.classList.remove('focus-mode'));
+
+            if (!isClosing) {
+                el.classList.add('focus-mode');
+                log("Entrando en modo enfoque: " + type);
+            }
+
+            if (type === 'horno' && lastMapData) {
+                const canvas = document.getElementById('ovenMapCanvas');
+                if (el.classList.contains('focus-mode')) {
+                    canvas.width = window.innerWidth;
+                    canvas.height = window.innerHeight * 0.8;
+                } else {
+                    canvas.width = 400;
+                    canvas.height = 500;
+                }
+                drawOvenMap(...lastMapData);
+            }
+        }
+
+        function drawOvenMap(chalks = [], resistors = [], offSwitches = [], cameras = [], activeCamId = '', fullConfig = {}) {
             const canvas = document.getElementById('ovenMapCanvas');
             const ctx = canvas.getContext('2d');
             const W = canvas.width;

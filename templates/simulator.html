@@ -8,22 +8,23 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <style>
         :root {
-            --bg-dark: #0f1115;
-            --panel-bg: #1c1f26;
+            --bg-dark: #0a0b10;
+            --panel-bg: rgba(28, 31, 38, 0.8);
             --accent: #00d2d3;
             --accent-glow: rgba(0, 210, 211, 0.4);
             --danger: #ff4757;
             --warning: #ffa502;
             --success: #2ed573;
-            --text-light: #e2e8f0;
+            --text-light: #f1f5f9;
             --text-muted: #94a3b8;
-            --border: #334155;
+            --border: rgba(51, 65, 85, 0.5);
+            --glass: rgba(255, 255, 255, 0.03);
         }
 
         body {
             margin: 0;
             padding: 0;
-            font-family: 'Inter', -apple-system, sans-serif;
+            font-family: 'Outfit', 'Inter', -apple-system, sans-serif;
             background-color: var(--bg-dark);
             color: var(--text-light);
             display: flex;
@@ -33,8 +34,8 @@
 
         /* Sidebar - Inputs */
         .sidebar {
-            width: 350px;
-            background-color: var(--panel-bg);
+            width: 320px;
+            background-color: #11141b;
             border-right: 1px solid var(--border);
             padding: 20px;
             box-sizing: border-box;
@@ -42,16 +43,26 @@
             flex-direction: column;
             gap: 20px;
             overflow-y: auto;
+            transition: transform 0.3s ease;
+            z-index: 100;
+        }
+
+        .sidebar.collapsed {
+            transform: translateX(-100%);
+            position: absolute;
         }
 
         h2 {
             margin: 0;
-            font-size: 1.2rem;
+            font-size: 1rem;
             color: var(--accent);
             text-transform: uppercase;
-            letter-spacing: 1px;
-            border-bottom: 2px solid var(--border);
-            padding-bottom: 10px;
+            letter-spacing: 1.5px;
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
         }
 
         .input-group {
@@ -61,260 +72,325 @@
         }
 
         label {
-            font-size: 0.85rem;
+            font-size: 0.75rem;
             color: var(--text-muted);
             text-transform: uppercase;
-            font-weight: 600;
+            font-weight: 700;
+            letter-spacing: 0.5px;
         }
 
         select,
         input {
-            padding: 10px;
-            border-radius: 6px;
-            background-color: var(--bg-dark);
+            padding: 12px;
+            border-radius: 8px;
+            background-color: rgba(0, 0, 0, 0.3);
             border: 1px solid var(--border);
             color: var(--text-light);
-            font-size: 1rem;
+            font-size: 0.95rem;
             outline: none;
-            transition: border-color 0.2s;
+            transition: all 0.2s ease;
         }
 
         select:focus,
         input:focus {
             border-color: var(--accent);
-            box-shadow: 0 0 0 2px var(--accent-glow);
+            box-shadow: 0 0 0 3px var(--accent-glow);
+            background-color: rgba(0, 0, 0, 0.5);
         }
 
         button.primary {
-            background-color: var(--accent);
+            background: linear-gradient(135deg, var(--accent), #00a8a8);
             color: #000;
-            font-weight: bold;
+            font-weight: 800;
             border: none;
-            padding: 12px;
-            border-radius: 6px;
+            padding: 14px;
+            border-radius: 8px;
             cursor: pointer;
-            transition: all 0.2s;
+            transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
             text-transform: uppercase;
             letter-spacing: 1px;
+            font-size: 0.9rem;
+            box-shadow: 0 4px 15px rgba(0, 210, 211, 0.2);
         }
 
         button.primary:hover {
-            box-shadow: 0 0 15px var(--accent-glow);
-            transform: translateY(-1px);
+            box-shadow: 0 8px 25px var(--accent-glow);
+            transform: translateY(-2px);
+        }
+
+        button.primary:active {
+            transform: translateY(0);
         }
 
         button.primary:disabled {
-            background-color: var(--border);
+            background: var(--border);
             color: var(--text-muted);
             cursor: not-allowed;
             box-shadow: none;
             transform: none;
         }
 
-        /* Main Workspace */
-        .main-workspace {
-            flex: 1;
-            display: flex;
-            flex-direction: column;
-            padding: 20px;
-            gap: 20px;
-            overflow-y: auto;
-        }
-
-        .top-row {
-            display: flex;
-            gap: 20px;
-            height: 40%;
-            min-height: 250px;
-        }
-
-        .camera-view {
-            flex: 1;
-            background-color: var(--panel-bg);
-            border: 1px solid var(--border);
-            border-radius: 12px;
-            display: flex;
-            flex-direction: column;
-            overflow: hidden;
-            position: relative;
-        }
-
-        .camera-title {
-            position: absolute;
-            top: 10px;
-            left: 10px;
-            background: rgba(0, 0, 0, 0.7);
-            padding: 4px 8px;
-            border-radius: 4px;
-            font-size: 0.8rem;
-            color: var(--accent);
-            z-index: 10;
-        }
-
-        .camera-view img {
-            width: 100%;
-            height: 100%;
-            object-fit: contain;
-            background: #000;
-        }
-
-        .middle-row {
-            display: flex;
-            gap: 20px;
-            flex: 1;
-            min-height: 300px;
-        }
-
-        .panel {
-            background-color: var(--panel-bg);
-            border: 1px solid var(--border);
-            border-radius: 12px;
-            padding: 15px;
-            display: flex;
-            flex-direction: column;
-        }
-
-        .oven-grid-panel {
-            flex: 1;
-        }
-
-        .chart-panel {
-            flex: 2;
-        }
-
-        .chart-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            grid-template-rows: 1fr 1fr;
-            gap: 15px;
-            height: 100%;
-            box-sizing: border-box;
-        }
-
-        .chart-container {
-            position: relative;
-            background: rgba(0, 0, 0, 0.3);
-            border: 1px solid var(--border);
-            border-radius: 8px;
-            padding: 10px;
-            display: flex;
-            flex-direction: column;
-        }
-
-        .chart-title {
-            font-size: 0.8rem;
-            margin: 0 0 10px 0;
-            text-align: center;
-        }
-
-        /* Player Controls */
-        .controls-bar {
-            background-color: var(--panel-bg);
-            border: 1px solid var(--border);
-            border-radius: 12px;
-            padding: 15px;
-            display: flex;
-            align-items: center;
-            gap: 15px;
-        }
-
-        .play-btn {
-            background-color: var(--success);
+        /* Float Toggle for Sidebar */
+        .sidebar-toggle-float {
+            position: fixed;
+            top: 20px;
+            left: 20px;
+            z-index: 101;
+            background: var(--accent);
             color: #000;
             border: none;
             width: 40px;
             height: 40px;
-            border-radius: 50%;
+            border-radius: 8px;
             cursor: pointer;
+            display: none;
+            align-items: center;
+            justify-content: center;
             font-weight: bold;
+            box-shadow: 0 4px 15px var(--accent-glow);
+        }
+
+        .sidebar.collapsed~.sidebar-toggle-float {
+            display: flex;
+        }
+
+        /* Main Workspace Overlay Grid */
+        .main-workspace {
+            flex: 1;
+            padding: 20px;
+            overflow-y: auto;
+            background: radial-gradient(circle at center, #1e293b, #0f172a);
+        }
+
+        .dashboard-grid {
+            display: grid;
+            grid-template-columns: repeat(12, 1fr);
+            grid-template-rows: repeat(13, 1fr);
+            gap: 15px;
+            height: 960px;
+            /* Increased to fit footer row */
+            padding: 5px;
+        }
+
+        /* Tile Components */
+        .tile {
+            background: var(--panel-bg);
+            backdrop-filter: blur(10px);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            position: relative;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            min-height: 150px;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+        }
+
+        .tile:hover {
+            border-color: var(--accent);
+            box-shadow: 0 8px 30px rgba(0, 0, 0, 0.4);
+        }
+
+        .tile-header {
+            padding: 10px 15px;
+            background: rgba(255, 255, 255, 0.03);
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 0.75rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: var(--text-muted);
+        }
+
+        .tile-content {
+            flex: 1;
+            position: relative;
+            overflow: hidden;
             display: flex;
             align-items: center;
             justify-content: center;
-            font-size: 1.2rem;
-            transition: transform 0.2s;
+        }
+
+        .tile-content img {
+            max-width: 100%;
+            max-height: 100%;
+            object-fit: contain;
+            background: #000;
+        }
+
+        .tile-content canvas {
+            display: block;
+            width: 100% !important;
+            height: 100% !important;
+            min-height: 0;
+            flex-grow: 1;
+        }
+
+        /* Tile Assignments - 12x12 Grid */
+        .tile-cam-izq {
+            grid-area: 1 / 1 / 5 / 5;
+        }
+
+        .tile-cam-cen {
+            grid-area: 1 / 5 / 5 / 9;
+        }
+
+        .tile-cam-der {
+            grid-area: 1 / 9 / 5 / 13;
+        }
+
+        .tile-oven-map {
+            grid-area: 5 / 1 / 11 / 6;
+            display: flex;
+            flex-direction: column;
+            min-height: 400px;
+            /* Explicit minimum for the monitor */
+        }
+
+        .tile-chart-depth {
+            grid-area: 5 / 6 / 8 / 10;
+        }
+
+        .tile-chart-velocity {
+            grid-area: 8 / 6 / 11 / 10;
+        }
+
+        .tile-heat-pre {
+            grid-area: 5 / 10 / 8 / 13;
+        }
+
+        .tile-heat-cycle {
+            grid-area: 8 / 10 / 11 / 13;
+        }
+
+        .tile-controls {
+            grid-area: 11 / 1 / 13 / 8;
+        }
+
+        .tile-stats {
+            grid-area: 11 / 8 / 13 / 13;
+        }
+
+        /* Zoom / Expansion Logic */
+        .btn-zoom {
+            background: rgba(255, 255, 255, 0.1);
+            border: none;
+            color: #fff;
+            width: 28px;
+            height: 28px;
+            border-radius: 6px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s;
+        }
+
+        .btn-zoom:hover {
+            background: var(--accent);
+            color: #000;
+        }
+
+        .tile.expanded {
+            position: fixed !important;
+            top: 20px !important;
+            left: 20px !important;
+            right: 20px !important;
+            bottom: 20px !important;
+            z-index: 1000 !important;
+            grid-area: auto !important;
+            background: var(--bg-dark) !important;
+            border-color: var(--accent) !important;
+            box-shadow: 0 0 100px rgba(0, 0, 0, 0.8) !important;
+        }
+
+        /* Player Controls Overwrite */
+        .controls-bar {
+            background: transparent;
+            border: none;
+            padding: 0 15px;
+            display: flex;
+            align-items: center;
+            gap: 20px;
+            width: 100%;
+            height: 100%;
+        }
+
+        .play-btn {
+            background: var(--success);
+            color: #000;
+            border: none;
+            width: 48px;
+            height: 48px;
+            border-radius: 12px;
+            cursor: pointer;
+            font-size: 1.4rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 4px 15px rgba(46, 213, 115, 0.3);
+            transition: all 0.2s;
         }
 
         .play-btn:hover {
-            transform: scale(1.1);
+            transform: scale(1.05);
+            box-shadow: 0 6px 20px rgba(46, 213, 115, 0.4);
         }
 
-        .progress-container {
-            flex: 1;
-            display: flex;
-            align-items: center;
+        /* Stats in Grid */
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
             gap: 10px;
-        }
-
-        input[type="range"] {
-            flex: 1;
-            accent-color: var(--accent);
-            cursor: pointer;
-        }
-
-        .time-label {
-            font-family: monospace;
-            font-size: 1.2rem;
-            color: var(--warning);
-            font-weight: bold;
-            width: 80px;
-            text-align: right;
-        }
-
-        /* Report & Inertia Sidebar */
-        .right-sidebar {
-            width: 350px;
-            background-color: var(--panel-bg);
-            border-left: 1px solid var(--border);
-            padding: 20px;
+            width: 100%;
+            height: 100%;
+            padding: 10px;
             box-sizing: border-box;
+        }
+
+        .stat-mini {
+            background: rgba(0, 0, 0, 0.3);
+            border: 1px solid var(--border);
+            border-radius: 10px;
             display: flex;
             flex-direction: column;
-            gap: 20px;
-            overflow-y: auto;
+            justify-content: center;
+            align-items: center;
+            padding: 5px;
         }
 
-        .stat-box {
-            background-color: var(--bg-dark);
-            border: 1px solid var(--border);
-            border-radius: 8px;
-            padding: 15px;
-            text-align: center;
-        }
-
-        .stat-value {
-            font-size: 2rem;
-            font-weight: bold;
+        .stat-mini .val {
+            font-size: 1.2rem;
+            font-weight: 800;
             color: var(--accent);
-            margin: 10px 0;
-            text-shadow: 0 0 10px var(--accent-glow);
         }
 
-        .stat-label {
+        .stat-mini .lbl {
+            font-size: 0.6rem;
             color: var(--text-muted);
-            font-size: 0.8rem;
             text-transform: uppercase;
         }
 
-        /* Status Grid */
-        #ovenMapCanvas {
-            width: 100%;
-            height: 100%;
-            background: #000;
-            border-radius: 8px;
-            display: block;
+        /* Scrollbars */
+        ::-webkit-scrollbar {
+            width: 6px;
         }
 
-        .log-box {
-            font-family: monospace;
-            font-size: 0.8rem;
-            color: var(--text-muted);
-            background: var(--bg-dark);
-            padding: 10px;
-            border-radius: 6px;
-            border: 1px solid var(--border);
-            max-height: 150px;
-            overflow-y: auto;
-            white-space: pre-wrap;
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background: var(--border);
+            border-radius: 10px;
+        }
+
+        ::-webkit-scrollbar-thumb:hover {
+            background: var(--text-muted);
         }
     </style>
 </head>
@@ -323,7 +399,11 @@
 
     <!-- Left Sidebar: Inputs -->
     <div class="sidebar">
-        <h2>Simulador de Ciclo</h2>
+        <h2>
+            <span>Control Panel</span>
+            <button onclick="toggleSidebar()"
+                style="background:none; border:none; color:var(--text-muted); cursor:pointer; font-size:1.2rem;">◀</button>
+        </h2>
 
         <div class="input-group">
             <label for="selectFolder">Fuente de Datos (Carpeta)</label>
@@ -348,7 +428,7 @@
             <input type="number" id="inputDeltaT" value="120" min="1">
         </div>
 
-        <h2>Propiedades Vidrio</h2>
+        <h2 style="color: var(--accent); margin-top: 20px;">Propiedades Vidrio</h2>
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
             <div class="input-group">
                 <label for="inputMass">Masa (kg)</label>
@@ -368,114 +448,171 @@
             </div>
         </div>
 
-        <button id="btnPrepare" class="primary" onclick="prepareSimulation()">Cargar y Preparar Simulación</button>
+        <h2 style="color: var(--accent); margin-top: 15px; font-size: 0.8rem;">Ciclo Térmico (Filtro)</h2>
+        <div class="input-group">
+            <label style="color:var(--danger)">PC3 Inicio (24h)</label>
+            <input type="text" id="t_inicio_preheat" placeholder="Ej: 2024-05-09 07:46:15">
+        </div>
+        <div class="input-group">
+            <label style="color:var(--danger)">PC3 Fin (24h)</label>
+            <input type="text" id="t_fin_preheat" placeholder="Ej: 2024-05-09 07:55:00">
+        </div>
+        <div class="input-group">
+            <label style="color:var(--accent)">Curvado Inicio (24h)</label>
+            <input type="text" id="t_inicio_bending" placeholder="Ej: 2024-05-09 14:22:30">
+        </div>
+        <div class="input-group">
+            <label style="color:var(--accent)">Curvado Fin (24h)</label>
+            <input type="text" id="t_fin_bending" placeholder="Ej: 2024-05-09 14:33:00">
+        </div>
+
+        <button id="btnPrepare" class="primary" style="margin-top: 20px;" onclick="prepareSimulation()">Cargar y
+            Preparar Simulación</button>
 
         <div id="loadingIndicator"
-            style="display:none; color: var(--warning); text-align: center; font-weight: bold; margin-top: 10px;">
-            Procesando Fotograma... <span id="frameCounter">0/0</span>
+            style="display:none; color: var(--warning); text-align: center; font-weight: bold; margin-top: 10px; font-size: 0.8rem;">
+            Procesando... <span id="frameCounter">0/0</span>
         </div>
     </div>
+
+    <button class="sidebar-toggle-float" onclick="toggleSidebar()">▶</button>
 
     <!-- Main Workspace -->
     <div class="main-workspace">
+        <div class="dashboard-grid">
 
-        <!-- Player Controls -->
-        <div class="controls-bar">
-            <button class="play-btn" id="btnPlayPause" onclick="togglePlay()" disabled>▶</button>
-            <div class="progress-container">
-                <input type="range" id="progressSlider" min="0" max="0" value="0" disabled
-                    oninput="seekFrame(this.value)">
-                <div class="time-label" id="timeLabel">00:00</div>
+            <!-- Tiles Cámaras -->
+            <div class="tile tile-cam-izq" id="tileCami">
+                <div class="tile-header">
+                    <span>CAM IZQ</span>
+                    <button class="btn-zoom" onclick="toggleZoom('tileCami')">⛶</button>
+                </div>
+                <div class="tile-content">
+                    <img id="imgIzq" src="" alt="Izquierda" />
+                </div>
             </div>
-        </div>
 
-        <!-- Camera Views -->
-        <div class="top-row">
-            <div class="camera-view">
-                <div class="camera-title">CAM IZQ</div>
-                <img id="imgIzq" src="" alt="Izquierda" />
+            <div class="tile tile-cam-cen" id="tileCamc">
+                <div class="tile-header">
+                    <span>CAM CEN</span>
+                    <button class="btn-zoom" onclick="toggleZoom('tileCamc')">⛶</button>
+                </div>
+                <div class="tile-content">
+                    <img id="imgCen" src="" alt="Centro" />
+                </div>
             </div>
-            <div class="camera-view">
-                <div class="camera-title">CAM CEN</div>
-                <img id="imgCen" src="" alt="Centro" />
-            </div>
-            <div class="camera-view">
-                <div class="camera-title">CAM DER</div>
-                <img id="imgDer" src="" alt="Derecha" />
-            </div>
-        </div>
 
-        <div class="middle-row">
-            <div class="panel chart-panel" style="min-height: 500px;">
-                <div class="chart-grid">
-                    <!-- Quadrant 1 -->
-                    <div class="chart-container">
-                        <div class="chart-title" style="color: var(--accent);">1. Distancias Relativas (Z)</div>
-                        <div style="position: relative; flex: 1; width: 100%;">
-                            <canvas id="depthChart"></canvas>
-                        </div>
-                    </div>
-                    <!-- Quadrant 2 -->
-                    <div class="chart-container">
-                        <div class="chart-title" style="color: var(--warning);">2. Velocidades de Acercamiento</div>
-                        <div style="position: relative; flex: 1; width: 100%;">
-                            <canvas id="velocityChart"></canvas>
-                        </div>
-                    </div>
-                    <!-- Quadrant 3 -->
-                    <div class="chart-container" style="border-style: dashed;">
-                        <div class="chart-title" style="color: var(--text-muted);">3. Curva de Precalentamiento</div>
-                        <div
-                            style="display: flex; align-items: center; justify-content: center; flex: 1; color: var(--border); font-size: 0.9rem;">
-                            [ Próxima Integración ]
-                        </div>
-                    </div>
-                    <!-- Quadrant 4 -->
-                    <div class="chart-container" style="border-style: dashed;">
-                        <div class="chart-title" style="color: var(--danger);">4. Curva del Ciclo Térmico</div>
-                        <div
-                            style="display: flex; align-items: center; justify-content: center; flex: 1; color: var(--border); font-size: 0.9rem;">
-                            [ Próxima Integración ]
+            <div class="tile tile-cam-der" id="tileCamd">
+                <div class="tile-header">
+                    <span>CAM DER</span>
+                    <button class="btn-zoom" onclick="toggleZoom('tileCamd')">⛶</button>
+                </div>
+                <div class="tile-content">
+                    <img id="imgDer" src="" alt="Derecha" />
+                </div>
+            </div>
+
+            <!-- Mapa Horno -->
+            <div class="tile tile-oven-map" id="tileMap">
+                <div class="tile-header">
+                    <span style="color: var(--success);">Monitor de Horno 2D</span>
+                    <button class="btn-zoom" onclick="toggleZoom('tileMap')">⛶</button>
+                </div>
+                <div class="tile-content" id="ovenMapContainer"
+                    style="background: #000; display: flex; align-items: center; justify-content: center;">
+                    <canvas id="ovenMapCanvas" width="400" height="500"
+                        style="max-width: 100%; max-height: 100%; object-fit: contain;"></canvas>
+                </div>
+            </div>
+
+            <!-- Charts -->
+            <div class="tile tile-chart-depth" id="tileChartZ">
+                <div class="tile-header">
+                    <span style="color: var(--accent);">Distancia al reflejo</span>
+                    <button class="btn-zoom" onclick="toggleZoom('tileChartZ')">⛶</button>
+                </div>
+                <div class="tile-content">
+                    <canvas id="depthChart"></canvas>
+                </div>
+            </div>
+
+            <div class="tile tile-chart-velocity" id="tileChartV">
+                <div class="tile-header">
+                    <span style="color: var(--warning);">Velocidad de aproximación</span>
+                    <button class="btn-zoom" onclick="toggleZoom('tileChartV')">⛶</button>
+                </div>
+                <div class="tile-content">
+                    <canvas id="velocityChart"></canvas>
+                </div>
+            </div>
+
+            <!-- Heat Curve Placeholders -->
+            <div class="tile tile-heat-pre">
+                <div class="tile-header">
+                    <span style="color: var(--text-muted);">Grafica Precalentamiento</span>
+                </div>
+                <div class="tile-content">
+                    <canvas id="heatPreChart"></canvas>
+                </div>
+            </div>
+
+            <div class="tile tile-heat-cycle">
+                <div class="tile-header">
+                    <span style="color: var(--danger);">Grafica Curvado</span>
+                </div>
+                <div class="tile-content">
+                    <canvas id="heatCycleChart"></canvas>
+                </div>
+            </div>
+
+            <!-- Player Controls -->
+            <div class="tile tile-controls">
+                <div class="tile-content">
+                    <div class="controls-bar">
+                        <button class="play-btn" id="btnPlayPause" onclick="togglePlay()" disabled>▶</button>
+                        <div class="progress-container">
+                            <input type="range" id="progressSlider" min="0" max="0" value="0" disabled
+                                oninput="seekFrame(this.value)">
+                            <div class="time-label" id="timeLabel">00:00</div>
                         </div>
                     </div>
                 </div>
             </div>
-            <div class="panel oven-grid-panel">
-                <h3 style="margin: 0 0 10px 0; font-size: 1rem; color: var(--success);">Estado del Horno (2D)</h3>
-                <div style="flex:1; position: relative;">
-                    <canvas id="ovenMapCanvas"></canvas>
+
+            <!-- Stats Mini Grid -->
+            <div class="tile tile-stats">
+                <div class="tile-content">
+                    <div class="stats-grid" id="statsGrid">
+                        <div class="stat-mini">
+                            <span class="lbl">Setpoint</span>
+                            <span class="val" id="valSetpoint" style="color: var(--success);">--</span>
+                        </div>
+                        <div class="stat-mini">
+                            <span class="lbl">V-Max</span>
+                            <span class="val" id="valVmax">--</span>
+                        </div>
+                        <div class="stat-mini">
+                            <span class="lbl">Inercia (K)</span>
+                            <span class="val" id="valK">--</span>
+                        </div>
+                        <div class="stat-mini">
+                            <span class="lbl">D-Stop</span>
+                            <span class="val" id="valDstop" style="color: var(--warning);">--</span>
+                        </div>
+                    </div>
                 </div>
             </div>
-        </div>
-    </div>
 
-    <!-- Right Sidebar: Report & Inertia -->
-    <div class="right-sidebar">
-        <h2>Inercia Térmica</h2>
+            <!-- Global Status Bar -->
+            <div class="tile tile-footer"
+                style="grid-area: 13 / 1 / 14 / 13; min-height: 40px; padding: 10px; display: flex; align-items: center; background: rgba(0,0,0,0.5); border-top: 1px solid var(--border);">
+                <span style="color: var(--accent); font-weight: bold; margin-right: 15px;">LOG:</span>
+                <span id="frameLog"
+                    style="color: var(--text-muted); font-family: monospace; font-size: 0.85rem;">Esperando
+                    inicio...</span>
+            </div>
 
-        <div class="stat-box">
-            <div class="stat-label">Constante Estimada (K)</div>
-            <div class="stat-value" id="valK">--</div>
-            <div style="font-size: 0.7rem; color: var(--text-muted);">segundos de bajada residual</div>
         </div>
-
-        <div class="stat-box" style="border-color: var(--warning);">
-            <div class="stat-label">Separación Ideal Reflejo / D_stop</div>
-            <div class="stat-value" id="valDstop" style="color: var(--warning);">-- <span
-                    style="font-size: 1rem;">mm</span></div>
-        </div>
-
-        <div class="stat-box">
-            <div class="stat-label">Velocidad Máxima</div>
-            <div class="stat-value" id="valVmax">-- <span style="font-size: 1rem;">mm/s</span></div>
-        </div>
-
-        <h2>Reporte Frame</h2>
-        <div class="stat-box" style="padding: 10px;">
-            <div class="stat-label">Setpoint</div>
-            <div class="stat-value" id="valSetpoint" style="font-size: 1.5rem; color: var(--success);">--°C</div>
-        </div>
-        <div class="log-box" id="frameLog">Sin datos...</div>
     </div>
 
     <script>
@@ -487,9 +624,21 @@
         let playInterval = null;
         let ovenConfigResistors = [];
 
-        // Chart Instance
         let chartInstance = null;
         let velocityChartInstance = null;
+        let heatPreChartInstance = null;
+        let heatCycleChartInstance = null;
+        let thermalData = null;
+
+        function calculateInertia() {
+            // Placeholder: Typically K is a constant from config
+            return 0.5;
+        }
+
+        function updateKValue() {
+            const k = calculateInertia();
+            document.getElementById('valK').innerText = k.toFixed(2);
+        }
 
         // Fetch available folders on load
         async function loadFolders() {
@@ -506,6 +655,18 @@
                         opt.textContent = `${f.name} (${f.count} fotogramas)`;
                         select.appendChild(opt);
                     });
+                }
+
+                // Fetch resistors early too
+                const cfgRes = await fetch('/api/analyze_sim_frame', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ folder: 'test', prefix: 'test', reset: false })
+                });
+                const cfgData = await cfgRes.json();
+                if (cfgData.oven_config) {
+                    ovenConfigResistors = cfgData.oven_config;
+                    drawOvenMap(null); // Initial draw with grid
                 }
             } catch (error) {
                 console.error("Error loading folders", error);
@@ -535,6 +696,31 @@
 
             document.getElementById('valK').innerText = k_est.toFixed(2);
             return k_est;
+        }
+
+        // UI Interactions
+        function toggleZoom(tileId) {
+            const tile = document.getElementById(tileId);
+            const isExpanding = !tile.classList.contains('expanded');
+
+            // Close any other expanded tile
+            document.querySelectorAll('.tile.expanded').forEach(t => {
+                if (t !== tile) t.classList.remove('expanded');
+            });
+
+            tile.classList.toggle('expanded');
+
+            // Trigger resize for canvas/charts
+            setTimeout(() => {
+                window.dispatchEvent(new Event('resize'));
+                if (chartInstance) chartInstance.resize();
+                if (velocityChartInstance) velocityChartInstance.resize();
+            }, 400);
+        }
+
+        function toggleSidebar() {
+            const sidebar = document.querySelector('.sidebar');
+            sidebar.classList.toggle('collapsed');
         }
 
         // Preparation phase
@@ -579,21 +765,46 @@
                     if (data.success) {
                         simulationFrames.push({
                             timeS: i * deltaT,
-                            images: data.images,
-                            status_msg: data.status_msg,
-                            off_switches: data.off_switches,
-                            target_setpoint: data.target_setpoint,
-                            chalks: data.global_chalks
+                            images: data.images || {},
+                            status_msg: data.status_msg || "",
+                            off_switches: data.off_switches || [],
+                            target_setpoint: data.target_setpoint || 600,
+                            camera_config: data.camera_config || [],
+                            full_config: data.full_config || {},
+                            chalks: (data.global_chalks || []).map(c => ({
+                                ...c,
+                                id: (c.id || "unk").toString()
+                            }))
                         });
-                        if (data.oven_config) {
+                        if (data.oven_config && (!ovenConfigResistors || ovenConfigResistors.length === 0)) {
                             ovenConfigResistors = data.oven_config;
                         }
-                    } else {
-                        console.error("Error on frame", prefix, data.error);
                     }
+                    updateKValue();
+                    updateReportStats();
                 } catch (e) {
                     console.error("API Error", e);
                 }
+            }
+
+            // Fetch thermal data too with time filters
+            try {
+                const t_ini_ph = document.getElementById('t_inicio_preheat').value;
+                const t_fin_ph = document.getElementById('t_fin_preheat').value;
+                const t_ini_bd = document.getElementById('t_inicio_bending').value;
+                const t_fin_bd = document.getElementById('t_fin_bending').value;
+
+                const qs = `?t_inicio_preheat=${t_ini_ph}&t_fin_preheat=${t_fin_ph}&t_inicio_bending=${t_ini_bd}&t_fin_bending=${t_fin_bd}`;
+
+                const trRes = await fetch('/api/thermal_cycle' + qs);
+                const trData = await trRes.json();
+                console.log("Thermal data received:", trData);
+                if (trData.success) {
+                    thermalData = trData;
+                    initThermalCharts(); // Draw immediately
+                }
+            } catch (e) {
+                console.error("Error fetching thermal cycle", e);
             }
 
             btn.disabled = false;
@@ -650,85 +861,165 @@
         }
 
         function renderFrame(idx) {
-            if (idx < 0 || idx >= simulationFrames.length) return;
-            const frame = simulationFrames[idx];
+            try {
+                if (idx < 0 || idx >= simulationFrames.length) return;
+                const frame = simulationFrames[idx];
+                if (!frame) return;
 
-            // Format time label
-            const totalS = frame.timeS;
-            const m = Math.floor(totalS / 60).toString().padStart(2, '0');
-            const s = (totalS % 60).toString().padStart(2, '0');
-            document.getElementById('timeLabel').innerText = `${m}:${s}`;
+                const m = Math.floor(frame.timeS / 60).toString().padStart(2, '0');
+                const s = (frame.timeS % 60).toString().padStart(2, '0');
+                document.getElementById('timeLabel').innerText = `${m}:${s}`;
 
-            // Set images
-            document.getElementById('imgIzq').src = frame.images['CAM_IZQ'] ? `data:image/jpeg;base64,${frame.images['CAM_IZQ']}` : '';
-            document.getElementById('imgCen').src = frame.images['CAM_CEN'] ? `data:image/jpeg;base64,${frame.images['CAM_CEN']}` : '';
-            document.getElementById('imgDer').src = frame.images['CAM_DER'] ? `data:image/jpeg;base64,${frame.images['CAM_DER']}` : '';
+                const safeSetImg = (id, cam) => {
+                    const el = document.getElementById(id);
+                    if (el) el.src = (frame.images && frame.images[cam]) ? `data:image/jpeg;base64,${frame.images[cam]}` : '';
+                };
+                safeSetImg('imgIzq', 'CAM_IZQ');
+                safeSetImg('imgCen', 'CAM_CEN');
+                safeSetImg('imgDer', 'CAM_DER');
 
-            // Update Log
-            document.getElementById('valSetpoint').innerText = `${frame.target_setpoint}°C`;
-            document.getElementById('frameLog').innerText = frame.status_msg;
+                const valSetpoint = document.getElementById('valSetpoint');
+                if (valSetpoint) valSetpoint.innerText = `${frame.target_setpoint}°C`;
 
-            // Draw Map and Chart
-            drawOvenMap(frame);
-            updateChartProgress(idx);
+                const frameLog = document.getElementById('frameLog');
+                if (frameLog) frameLog.innerText = frame.status_msg || "Procesando...";
+
+                drawOvenMap(frame);
+                updateChartProgress(idx);
+            } catch (err) {
+                console.error("Render frame error:", err);
+            }
         }
 
         function drawOvenMap(frame) {
-            const canvas = document.getElementById('ovenMapCanvas');
-            const ctx = canvas.getContext('2d');
+            try {
+                const canvas = document.getElementById('ovenMapCanvas');
+                if (!canvas) return;
+                const ctx = canvas.getContext('2d');
 
-            // Handle resize to fit container
-            const rect = canvas.parentNode.getBoundingClientRect();
-            canvas.width = rect.width;
-            canvas.height = rect.height;
+                const W = canvas.width;
+                const H = canvas.height;
 
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
+                // 2. Clear Context (Background)
+                ctx.fillStyle = '#0a0a0a';
+                ctx.fillRect(0, 0, W, H);
 
-            const HORNO_WIDTH = 2900;
-            const HORNO_DEPTH = 2337;
-
-            // Draw resistors
-            ovenConfigResistors.forEach(r => {
-                const x1 = (r.x_range[0] / HORNO_WIDTH) * canvas.width;
-                const w = ((r.x_range[1] - r.x_range[0]) / HORNO_WIDTH) * canvas.width;
-
-                // Z axis is inverted visually (door at bottom)
-                const y1 = (r.z_range[0] / HORNO_DEPTH) * canvas.height;
-                const h = ((r.z_range[1] - r.z_range[0]) / HORNO_DEPTH) * canvas.height;
-
-                const isOff = frame.off_switches.includes(r.name);
-
-                ctx.fillStyle = isOff ? 'rgba(255, 71, 87, 0.4)' : 'rgba(46, 213, 115, 0.4)';
-                ctx.strokeStyle = isOff ? '#ff4757' : '#2ed573';
-                ctx.lineWidth = 1;
-
-                ctx.fillRect(x1, y1, w, h);
-                ctx.strokeRect(x1, y1, w, h);
-
-                // Label
-                ctx.fillStyle = '#fff';
-                ctx.font = '10px monospace';
-                const label = r.id.replace('TECHO_', 'T_');
-                ctx.fillText(label, x1 + 5, y1 + 15);
-            });
-
-            // Draw Chalks
-            frame.chalks.forEach(c => {
-                const cx = (c.gx / HORNO_WIDTH) * canvas.width;
-                const cy = (c.gz / HORNO_DEPTH) * canvas.height;
-
-                ctx.fillStyle = '#00d2d3';
-                ctx.beginPath();
-                ctx.arc(cx, cy, 6, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.strokeStyle = '#fff';
-                ctx.stroke();
-
-                if (c.ref_dist !== undefined && c.ref_dist !== null) {
-                    ctx.fillStyle = '#ffa502';
-                    ctx.fillText(`${c.ref_dist.toFixed(1)}mm`, cx + 8, cy + 4);
+                if (!ovenConfigResistors || ovenConfigResistors.length === 0) {
+                    ctx.fillStyle = '#fff';
+                    ctx.font = '14px sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.fillText("Espere por favor...", W / 2, H / 2);
+                    return;
                 }
-            });
+
+                const offSwitches = frame ? (frame.off_switches || []) : [];
+                const chalks = frame ? (frame.chalks || []) : [];
+                const fullConfig = frame ? frame.full_config : {};
+                const camera_config = frame ? frame.camera_config : [];
+
+                // 1. Determine Scale (Normalización idéntica a Mobile)
+                const maxZ = (fullConfig && fullConfig.control_params) ? fullConfig.control_params.max_depth_limit_mm : 2337;
+                let maxX = 2900;
+                if (camera_config && camera_config.length > 0) {
+                    camera_config.forEach(c => { if (c.x_window[1] > maxX) maxX = c.x_window[1]; });
+                }
+
+                const normX = (v) => (v / maxX) * W;
+                const normZ = (v) => (v / maxZ) * H;
+
+                // Grid - Increased visibility
+                ctx.strokeStyle = '#333';
+                ctx.lineWidth = 1;
+                for (let i = 0; i <= 10; i++) {
+                    ctx.beginPath(); ctx.moveTo(i * W / 10, 0); ctx.lineTo(i * W / 10, H); ctx.stroke();
+                    ctx.beginPath(); ctx.moveTo(0, i * H / 10); ctx.lineTo(W, i * H / 10); ctx.stroke();
+                }
+
+                // 3. Layer 1: TECHO Resistors (Fondo Semitrasparente)
+                ovenConfigResistors.forEach(r => {
+                    if (!r.id || !r.id.includes('TECHO')) return;
+                    const x1 = normX(r.x_range[0]);
+                    const x2 = normX(r.x_range[1]);
+                    const z1 = normZ(r.z_range[0]);
+                    const z2 = normZ(r.z_range[1]);
+                    const isOff = offSwitches.includes(r.name);
+
+                    // Increased opacity for visibility
+                    ctx.fillStyle = isOff ? 'rgba(255, 0, 0, 0.4)' : 'rgba(0, 255, 0, 0.2)';
+                    ctx.fillRect(x1 + 2, z1 + 2, (x2 - x1) - 4, (z2 - z1) - 4);
+                    ctx.strokeStyle = isOff ? '#ff4d4d' : '#2ed573';
+                    ctx.setLineDash(isOff ? [] : [2, 4]);
+                    ctx.lineWidth = isOff ? 2 : 1;
+                    ctx.strokeRect(x1 + 2, z1 + 2, (x2 - x1) - 4, (z2 - z1) - 4);
+                    ctx.setLineDash([]);
+                    ctx.fillStyle = isOff ? '#ff6b6b' : '#32ff7e';
+                    ctx.font = 'bold 8px sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.fillText(r.id, x1 + (x2 - x1) / 2, z1 + (z2 - z1) / 2);
+                });
+
+                // 4. Layer 2: Cameras (Viewports)
+                if (camera_config) {
+                    camera_config.forEach(cam => {
+                        const x1 = normX(cam.x_window[0]);
+                        const x2 = normX(cam.x_window[1]);
+                        ctx.fillStyle = 'rgba(0, 210, 211, 0.05)';
+                        ctx.fillRect(x1, 0, x2 - x1, H);
+                        ctx.strokeStyle = 'rgba(0, 210, 211, 0.3)';
+                        ctx.lineWidth = 1;
+                        ctx.strokeRect(x1, 0, x2 - x1, H);
+
+                        const camX = x1 + (x2 - x1) / 2;
+                        ctx.fillStyle = '#333';
+                        ctx.beginPath(); ctx.arc(camX, 8, 4, 0, Math.PI * 2); ctx.fill();
+                    });
+                }
+
+                // 5. Layer 3: FRENTE/FONDO Resistors (Bloques Sólidos)
+                ovenConfigResistors.forEach(r => {
+                    if (!r.id || r.id.includes('TECHO')) return;
+                    const x1 = normX(r.x_range[0]) + 5;
+                    const x2 = normX(r.x_range[1]) - 5;
+                    const z1 = normZ(r.z_range[0]) + 5;
+                    const z2 = normZ(r.z_range[1]) - 5;
+                    const isOff = offSwitches.includes(r.name);
+
+                    ctx.fillStyle = isOff ? 'rgba(255, 0, 0, 0.6)' : 'rgba(0, 255, 0, 0.25)';
+                    ctx.strokeStyle = isOff ? '#ff0000' : '#00ff00';
+                    ctx.lineWidth = 2;
+                    ctx.fillRect(x1, z1, x2 - x1, z2 - z1);
+                    ctx.strokeRect(x1, z1, x2 - x1, z2 - z1);
+                    ctx.fillStyle = '#fff';
+                    ctx.font = 'bold 8px sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.fillText(r.id.split('_')[1] || r.id, x1 + (x2 - x1) / 2, z1 + (z2 - z1) / 2 + 3);
+                });
+
+                // 6. Layer 4: Chalks (Detecciones)
+                chalks.forEach(c => {
+                    const cx = normX(c.gx);
+                    const cz = normZ(c.gz);
+                    ctx.beginPath();
+                    ctx.arc(cx, cz, 12, 0, Math.PI * 2);
+                    ctx.fillStyle = 'rgba(0, 210, 211, 0.3)';
+                    ctx.fill();
+                    ctx.beginPath();
+                    ctx.arc(cx, cz, 5, 0, Math.PI * 2);
+                    ctx.fillStyle = '#fff';
+                    ctx.fill();
+                    ctx.strokeStyle = '#00d2d3';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                    if (c.ref_dist !== undefined && c.ref_dist !== null) {
+                        ctx.fillStyle = '#fff';
+                        ctx.font = 'bold 11px sans-serif';
+                        ctx.textAlign = 'left';
+                        ctx.fillText(`${Number(c.ref_dist).toFixed(0)}mm`, cx + 15, cz + 4);
+                    }
+                });
+            } catch (err) {
+                console.error("drawOvenMap error:", err);
+            }
         }
 
         function initChart() {
@@ -753,11 +1044,20 @@
                 return `${m}:${s}`;
             });
 
-            // Colors for lines
-            const colors = ['#00d2d3', '#ffa502', '#2ed573', '#ff4757', '#a29bfe', '#ffeaa7'];
+            // Colors for lines - High contrast and consistent
+            const lineColors = {
+                'T1': '#00d2d3', // Cyan
+                'T2': '#ffa502', // Orange
+                'T3': '#2ed573', // Green
+                'T4': '#ff4757', // Red
+                'T5': '#a29bfe', // Purple
+                'T6': '#ffeaa7'  // Yellow
+            };
+            const defaultColors = ['#00d2d3', '#ffa502', '#2ed573', '#ff4757', '#a29bfe', '#ffeaa7'];
             let cIdx = 0;
 
             ids.forEach(id => {
+                const color = lineColors[id] || defaultColors[cIdx % defaultColors.length];
                 const dataZ = simulationFrames.map(f => {
                     const c = f.chalks.find(ch => ch.id === id);
                     return c && c.ref_dist !== null ? c.ref_dist : null;
@@ -771,8 +1071,8 @@
                 datasetsZ.push({
                     label: id,
                     data: dataZ,
-                    borderColor: colors[cIdx % colors.length],
-                    backgroundColor: colors[cIdx % colors.length],
+                    borderColor: color,
+                    backgroundColor: color,
                     borderWidth: 2,
                     pointRadius: 3,
                     tension: 0.3,
@@ -782,8 +1082,8 @@
                 datasetsV.push({
                     label: id,
                     data: dataV,
-                    borderColor: colors[(cIdx + 1) % colors.length], // slightly offset color
-                    backgroundColor: colors[(cIdx + 1) % colors.length],
+                    borderColor: color,
+                    backgroundColor: color,
                     borderWidth: 2,
                     pointRadius: 3,
                     tension: 0.3,
@@ -797,17 +1097,18 @@
             const progressLinePlugin = {
                 id: 'progressLine',
                 afterDraw: (chart) => {
-                    if (currentFrameIndex >= 0 && currentFrameIndex < chart.scales.x.max) {
+                    if (currentFrameIndex >= 0 && currentFrameIndex < labels.length) {
                         const ctx = chart.ctx;
-                        const x = chart.scales.x.getPixelForTick(currentFrameIndex);
+                        const x = chart.scales.x.getPixelForValue(labels[currentFrameIndex]);
                         const topY = chart.scales.y.top;
                         const bottomY = chart.scales.y.bottom;
 
                         ctx.save();
                         ctx.beginPath();
-                        ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
-                        ctx.lineWidth = 2;
-                        ctx.setLineDash([5, 5]);
+                        ctx.strokeStyle = '#00d2d3';
+                        ctx.lineWidth = 3;
+                        ctx.shadowBlur = 10;
+                        ctx.shadowColor = 'rgba(0, 210, 211, 0.8)';
                         ctx.moveTo(x, topY);
                         ctx.lineTo(x, bottomY);
                         ctx.stroke();
@@ -838,7 +1139,17 @@
                         }
                     },
                     plugins: {
-                        legend: { display: false }
+                        legend: {
+                            display: true,
+                            position: 'top',
+                            align: 'start',
+                            labels: {
+                                color: '#e2e8f0',
+                                boxWidth: 15,
+                                font: { size: 10, weight: 'bold' },
+                                padding: 8
+                            }
+                        }
                     }
                 },
                 plugins: [progressLinePlugin]
@@ -866,16 +1177,132 @@
                         }
                     },
                     plugins: {
-                        legend: { display: false }
+                        legend: {
+                            display: true,
+                            position: 'top',
+                            align: 'start',
+                            labels: {
+                                color: '#e2e8f0',
+                                boxWidth: 15,
+                                font: { size: 10, weight: 'bold' },
+                                padding: 8
+                            }
+                        }
                     }
                 },
                 plugins: [progressLinePlugin]
             });
+
+            initThermalCharts();
+        }
+
+        function initThermalCharts() {
+            if (heatPreChartInstance) heatPreChartInstance.destroy();
+            if (heatCycleChartInstance) heatCycleChartInstance.destroy();
+
+            if (!thermalData) return;
+
+            const ctx1 = document.getElementById('heatPreChart').getContext('2d');
+            const ctx2 = document.getElementById('heatCycleChart').getContext('2d');
+
+            // 1. Preheat (PC3) Chart
+            const phLabels = thermalData.preheat.labels || [];
+            console.log(`Rendering PC3 Chart -> Labels: ${phLabels.length}, Data: ${thermalData.preheat.control?.length}`);
+
+            heatPreChartInstance = new Chart(ctx1, {
+                type: 'line',
+                data: {
+                    labels: phLabels,
+                    datasets: [
+                        {
+                            label: 'PC3 Real',
+                            data: thermalData.preheat.control || [],
+                            borderColor: '#00d2d3',
+                            borderWidth: 2,
+                            tension: 0.3,
+                            pointRadius: 0
+                        },
+                        {
+                            label: 'PC3 Setpoint',
+                            data: thermalData.preheat.setpoint || [],
+                            borderColor: '#57606f',
+                            borderDash: [5, 5],
+                            borderWidth: 1,
+                            tension: 0,
+                            pointRadius: 0
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: true, position: 'top', labels: { color: '#888', font: { size: 9 } } }
+                    },
+                    scales: {
+                        x: {
+                            display: true,
+                            ticks: { color: '#444', font: { size: 8 }, autoSkip: true, maxTicksLimit: 6 },
+                            grid: { display: false }
+                        },
+                        y: { display: true, ticks: { color: '#666', font: { size: 9 } }, grid: { color: '#222' } }
+                    }
+                }
+            });
+
+            // 2. Bending Chart
+            const bdLabels = thermalData.bending.labels || [];
+            console.log(`Rendering Bending Chart -> Labels: ${bdLabels.length}, Data: ${thermalData.bending.control?.length}`);
+
+            heatCycleChartInstance = new Chart(ctx2, {
+                type: 'line',
+                data: {
+                    labels: bdLabels,
+                    datasets: [
+                        {
+                            label: 'Bending Real',
+                            data: thermalData.bending.control || [],
+                            borderColor: '#ff4757',
+                            borderWidth: 2,
+                            tension: 0.3,
+                            pointRadius: 0
+                        },
+                        {
+                            label: 'Bending Setpoint',
+                            data: thermalData.bending.setpoint || [],
+                            borderColor: '#57606f',
+                            borderDash: [5, 5],
+                            borderWidth: 1,
+                            tension: 0,
+                            pointRadius: 0
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: true, position: 'top', labels: { color: '#888', font: { size: 9 } } }
+                    },
+                    scales: {
+                        x: {
+                            display: true,
+                            ticks: { color: '#444', font: { size: 8 }, autoSkip: true, maxTicksLimit: 6 },
+                            grid: { display: false }
+                        },
+                        y: { display: true, ticks: { color: '#666', font: { size: 9 } }, grid: { color: '#222' } }
+                    }
+                }
+            });
         }
 
         function updateChartProgress(idx) {
-            if (chartInstance) chartInstance.update('none');
-            if (velocityChartInstance) velocityChartInstance.update('none');
+            if (chartInstance) {
+                chartInstance.draw(); // Fast redraw
+            }
+            if (velocityChartInstance) {
+                velocityChartInstance.draw();
+            }
         }
 
         function updateReportStats() {
@@ -890,10 +1317,11 @@
             document.getElementById('valVmax').innerText = vmax.toFixed(2);
 
             const K = calculateInertia();
-            const minStop = 2.0; // Security margin from config
+            const minStop = 2.0; // Security margin
             const dstop = minStop + (vmax * K);
 
-            document.getElementById('valDstop').innerText = dstop.toFixed(1);
+            document.getElementById('valDstop').innerText = dstop.toFixed(1) + "mm";
+            document.getElementById('valVmax').innerText = vmax.toFixed(1) + "mm/s";
         }
 
         // Add resize listener for canvas
