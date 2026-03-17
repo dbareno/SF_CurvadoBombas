@@ -11,6 +11,7 @@ Rutas Clave:
 import os
 import cv2
 import time
+import json
 import threading
 import numpy as np
 from datetime import datetime
@@ -102,6 +103,43 @@ except Exception as e:
 @app.route('/')
 def index():
     return render_template('index.html')
+
+# --- CONFIG (Autonomous Bending Backend) ---
+CONFIG_FILE = "data_loader/oven_config.json"
+
+def load_oven_config():
+    if not os.path.exists(CONFIG_FILE):
+        default_config = {
+            "thermal_thresholds": {"min": 580, "max": 620},
+            "inertia": 1.5,
+            "safety_distances": {"min_fall": 1150, "max_fall": 1250},
+            "heartbeat_timeout": 5
+        }
+        os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
+        with open(CONFIG_FILE, "w") as f:
+            json.dump(default_config, f, indent=4)
+        return default_config
+    try:
+        with open(CONFIG_FILE, "r") as f:
+            return json.load(f)
+    except:
+        return load_oven_config() # En caso de archivo corrupto
+
+@app.route('/vision/config', methods=['GET'])
+def get_config_endpoint():
+    return jsonify(load_oven_config())
+
+@app.route('/vision/save_config', methods=['POST'])
+def save_config_endpoint():
+    try:
+        config_data = request.json
+        os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
+        with open(CONFIG_FILE, "w") as f:
+            json.dump(config_data, f, indent=4)
+        return jsonify({"success": True, "message": "Configuración guardada en SF_CurvadoBombas"})
+    except Exception as e:
+        return {"success": False, "error": str(e)}, 500
+
 
 @app.route('/vision/latest')
 def get_latest_data():
