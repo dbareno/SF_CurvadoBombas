@@ -20,12 +20,18 @@ import numpy as np
 import os
 from flask import Flask, render_template, request, jsonify
 from src.functions.analyzer import ContourAnalyzer, RTDETRAnalyzer, RoboflowAnalyzer
-from chalk_mapping import ChalkMappingSystem
+from src.functions.camera_connector import HybridCameraManager
+from src.functions.chalk_mapping import ChalkMappingSystem
+from dotenv import load_dotenv
+
+load_dotenv()
 
 app = Flask(__name__)
 
 #---CONFIG---
-ROBOFLOW_API_KEY = "DTjjEXbFlgaVAQiTA8Ys" #Clave de API proporcionada
+ROBOFLOW_API_KEY = os.environ.get("ROBOFLOW_API_KEY", "YOUR_API_KEY") 
+# Modificado para usar Ingestor Híbrido
+camera_manager = HybridCameraManager(sampling_interval=60) 
 MODEL_ID_TIZAS = "horno2/8"          #ID del modelo para tizas
 MODEL_ID_RESISTENCIAS = "muletillas-horno-2/1"        #ID del modelo para resistencias
 #------------
@@ -52,9 +58,16 @@ except Exception as e:
     init_errors['resistencias'] = str(e)
 
 
-@app.route('/')
-def index():
-    return render_template('mobile.html')
+@app.route('/heartbeat')
+def heartbeat():
+    """Endpoint para verificar el estado de los componentes."""
+    status = {
+        "backend": "alive",
+        "vision_models": "loaded" if analyzers.get('tizas') else "error",
+        "chalk_mapper": "online" if chalk_mapper else "offline",
+        "timestamp": datetime.datetime.now().isoformat()
+    }
+    return jsonify(status)
 
 @app.route('/get_config')
 def get_config():
@@ -66,292 +79,111 @@ def save_config():
         data = request.json
         if not data or 'control_params' not in data:
             return jsonify({'success': False, 'error': 'No control_params provided'})
+        
+        # VALIDACIÓN DE RANGOS INDUSTRIALES
+        params = data['control_params']
+        if not (400 <= params.get('work_setpoint', 600) <= 750):
+            return jsonify({'success': False, 'error': 'Setpoint de trabajo fuera de rango (400-750C)'})
+        if not (0.1 <= params.get('thermal_inertia_constant', 0.5) <= 2.0):
+            return jsonify({'success': False, 'error': 'Constante de inercia fuera de rango (0.1-2.0)'})
             
         old_model = chalk_mapper.config['control_params'].get('depth_model_type')
-        chalk_mapper.config['control_params'].update(data['control_params'])
+        chalk_mapper.config['control_params'].update(params)
         new_model = chalk_mapper.config['control_params'].get('depth_model_type')
         
-        # Reinicializar motor si cambió el modelo
         if old_model != new_model and analyzers.get('tizas'):
             analyzers['tizas'].initialize_depth_engine(model_type=new_model)
             
         with open('oven_config.json', 'w', encoding='utf-8') as f:
             json.dump(chalk_mapper.config, f, indent=4)
             
-        return jsonify({'success': True, 'message': 'Calibración guardada permanentemente.'})
+        return jsonify({'success': True, 'message': 'Calibración industrial validada y guardada.'})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)})
 
 @app.route('/analyze', methods=['POST'])
 def analyze():
-    #Recargar configuración del horno automáticamente
     chalk_mapper.reload_config()
-    
     try:
-        data = request.json
-        if not data or 'image' not in data:
-            return jsonify({'success': False, 'error': 'No image data received'})
-
-        image_data = data['image']
-        
-        if image_data == "data:,":
-            return jsonify({'success': False, 'error': 'Empty image data (Camera not ready?)'})
-
-        #Selección de analizador según el modo
-        mode = data.get('mode', 'tizas') #Por defecto tizas
+        data = request.json or {}
+        mode = data.get('mode', 'tizas')
         analyzer = analyzers.get(mode)
         
-        if not analyzer:
-             error_detail = init_errors.get(mode, "Unknown error")
-             return jsonify({
-                 'success': False, 
-                 'error': f"El modelo '{mode}' asignado no se encuentra inicializado. Error: {error_detail}"
-             })
-
-        #Decodificación de Base64
-        if "," in image_data:
-            header, encoded = image_data.split(",", 1)
-        else:
-            encoded = image_data
-
-        decoded = base64.b64decode(encoded)
-        nparr = np.frombuffer(decoded, np.uint8)
-
-        if nparr.size == 0:
-            return jsonify({'success': False, 'error': 'Empty image buffer'})
-
-        frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-
+        # 1. INGESTA HÍBRIDA (Hybrid Ingestion)
+        frame = None
+        source_type = "base64"
+        
+        if 'image' in data and data['image'] != "data:,":
+            success, frame = camera_manager.decode_base64(data['image'])
+        elif 'rtsp_url' in data or camera_manager.rtsp_url:
+            if 'rtsp_url' in data: camera_manager.rtsp_url = data['rtsp_url']
+            success, frame = camera_manager.get_passive_frame()
+            source_type = "rtsp_sampling"
+            
         if frame is None:
-            return jsonify({'success': False, 'error': 'Failed to decode image'})
+            return jsonify({'success': False, 'error': 'No frame available (Wait for sampling or provide Base64)'})
 
-        #--- PRE-PROCESAMIENTO: Rotación para Resistencias ---
-        # Si el usuario rota el celular 90° a la derecha (Landscape), 
-        # rotamos la imagen 90° horario para que el modelo la vea en Vertical (Portrait).
-        if mode == 'resistencias':
-             frame = cv2.rotate(frame, cv2.ROTATE_90_CLOCKWISE)
-
-        #LOGGING: Guardar captura para dataset o depuración
-        try:
-            timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-            # Selección de carpeta destino según el modo
-            subfolder = "captures_muletillas" if mode == 'resistencias' else "captures"
-            log_path = os.path.join(os.getcwd(), "logs", subfolder)
-            os.makedirs(log_path, exist_ok=True)
-            cv2.imwrite(os.path.join(log_path, f"cap_{timestamp}.jpg"), frame)
-        except Exception as log_e:
-            print(f"Error logging image: {log_e}")
-
-        #---ACTUALIZAR PARÁMETROS DE CÁMARA---
-        dist_mm_val = data.get('distance_mm', '1000') 
-        focal_len_val = data.get('focal_len', '4.3')
-        sensor_h_val = data.get('sensor_h', '4.0')
-        depth_factor_val = data.get('depth_calibration_factor', '1.0')
-        depth_bias_val = data.get('depth_bias_mm', '0.0')
+        # 2. PROCESAMIENTO
+        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        res_img = analyzer.analyze(frame)
         
-        view_depth = data.get('view_depth', False)
-        camera_id = data.get('camera_id', 'CAM_PILOTO')
-        task_type = data.get('task_type', 'resistencias' if mode == 'resistencias' else 'general')
+        # 3. LÓGICA DE CONTROL (State Pattern inside ChalkMapper)
+        chalks_data, reflections_data = [], []
+        h, w = frame.shape[:2]
+        if hasattr(analyzer, 'detections') and analyzer.detections:
+            for i, det in enumerate(analyzer.detections):
+                cnt = det.get('contour')
+                if cnt is None: continue
+                M = cv2.moments(cnt)
+                cx = int(M["m10"] / M["m00"]) if M["m00"] != 0 else 0
+                cy = int(M["m01"] / M["m00"]) if M["m00"] != 0 else 0
+                z_depth = float(det.get('z_depth', 0.0))
+                chalks_data.append({
+                    'id': i+1, 
+                    'x_map': float(cx/w), 
+                    'z_mm': z_depth
+                })
         
-        try:
-            dist_mm = float(dist_mm_val)
-            f_len = float(focal_len_val)
-            s_h = float(sensor_h_val)
-            d_factor = float(depth_factor_val)
-            d_bias = float(depth_bias_val)
-            m_offset = float(data.get('metrology_offset_px', 0.0))
-            
-            #1. Actualizar analizador (Hardware y Distancia)
-            max_z = chalk_mapper.config['control_params'].get('max_depth_limit_mm', 2337.0)
-            analyzer.set_camera_params(distance_mm=dist_mm, focal_length_mm=f_len, sensor_height_mm=s_h, max_depth_limit_mm=max_z)
-            analyzer.depth_bias_mm = d_bias
-            analyzer.depth_factor = d_factor
-            analyzer.metrology_offset_px = m_offset
-            analyzer.use_fixed_depth = data.get('use_fixed_depth', False)
-            analyzer.use_background_anchoring = data.get('use_bg_anchor', False)
-            
-            # Modo de Posicionamiento Estático (Reglas de Cliente)
-            pos_mode = data.get('pos_mode', 'IA') # IA, HORIZONTAL, VERTICAL
-            analyzer.pos_mode = pos_mode
-            analyzer.camera_id = camera_id
-            analyzer.use_pos_rules = data.get('use_pos_rules', False)
-            
-            # Cargar reglas y umbral de confianza (Prioridad: Request > Config > Default)
-            control_config = chalk_mapper.config.get('control_params', {})
-            analyzer.position_rules = control_config.get('position_rules', {})
-            
-            conf_thresh = data.get('ai_confidence_threshold', control_config.get('ai_confidence_threshold', 0.7))
-            analyzer.update_control_params(ai_confidence_threshold=conf_thresh)
-            
-            mode_str = "FIXED" if analyzer.use_fixed_depth else ("AUTO-FONDO" if analyzer.use_background_anchoring else "IA AUTÓNOMA")
-            print(f"Calibration Mode: {mode_str} | Distance: {dist_mm}mm")
-            
-            #2. Actualizar calibración del mapeador global (Para esta ejecución)
-            chalk_mapper.config['control_params']['depth_calibration_factor'] = d_factor
-            chalk_mapper.config['control_params']['depth_bias_mm'] = d_bias
-            chalk_mapper.config['control_params']['shutdown_untracked_zones'] = data.get('shutdown_untracked', False)
-            
-            # Modo de Posicionamiento Estático (Reglas de Cliente)
-            pos_mode = data.get('pos_mode', 'IA') # IA, HORIZONTAL, VERTICAL
-            
-        except Exception as e:
-            print(f"Error parseando parametros: {e}")
-
-        validation_dt = None
-        try:
-             val = data.get('validation_dt')
-             if val is not None:
-                 validation_dt = float(val)
-                 print(f"Modo Validación Manual: dt={validation_dt}s")
-        except ValueError:
-            pass
-
-        #--- EJECUTAR ANÁLISIS COMÚN (Detección de Objetos en el Frame) ---
-        res_img = analyzer.analyze(frame, task_type=task_type, view_depth=view_depth, validation_dt=validation_dt)
-
-        #Lógica de Mapeo (Si se está en modo tizas y no solo viendo profundidad)
-        msg = ""
-        off_switches = []
-        if mode == 'tizas' and not view_depth:
-            #Procesamiento de la escena para obtener coordenadas y decisiones
-            h, w = frame.shape[:2]
-            
-            if view_depth:
-                # Si estamos viendo profundidad, no ejecutamos lógica de switches para evitar errores de desempaquetado
-                off_switches = []
-                target_setpoint = 600
-                cooling_mode = False
-                global_chalks = []
-                reflections_data = []
-            else:
-                #Construcción de datos de tizas para el mapeo
-                chalks_data = []
-                if hasattr(analyzer, 'detections') and analyzer.detections:
-                    for i, det in enumerate(analyzer.detections):
-                        cnt = det.get('contour')
-                        if cnt is None: continue
-                        M = cv2.moments(cnt)
-                        cx = int(M["m10"] / M["m00"]) if M["m00"] != 0 else 0
-                        cy = int(M["m01"] / M["m00"]) if M["m00"] != 0 else 0
-                        z_depth = float(det.get('z_depth', 0.0))
-                        chalks_data.append({
-                            'id': i+1, 
-                            'x_map': float(cx/w), 
-                            'z_mm': z_depth, #Requerido por la lógica de balanceo
-                            'y_map': float(min(z_depth/2000.0, 1.0))
-                        })
-                
-                #Construcción de datos de reflejos (distancias entre tizas)
-                reflections_data = []
-                if hasattr(analyzer, 'distances'):
-                    for idx1, idx2, dist_px, p1, p2 in analyzer.distances:
-                        dist_mm = float(analyzer.get_mm_distance_for_pair(dist_px, idx1, idx2, frame.shape))
-                        reflections_data.append({
-                            'pair': (int(idx1), int(idx2)),
-                            'dist_mm': dist_mm
-                        })
-    
-                #Determinación de resistencias a apagar usando lógica de balanceo y arribo
-                off_switches, status_msg, global_chalks, extra_data = chalk_mapper.determine_switches_to_off(
-                    chalks_data, reflections_data, camera_id=camera_id, pos_mode=pos_mode, validation_dt=validation_dt
-                )
-                msg = status_msg
-                target_setpoint = extra_data.get('target_setpoint', 600)
-                # El setpoint ya viene determinado por la lógica de chalk_mapper.determine_switches_to_off 
-                # incluyendo la nueva lógica de IMPULSO/FRENADO.
-                pass
-
-                cooling_mode = extra_data.get('cooling_mode', False)
-                target_setpoint = extra_data.get('target_setpoint', 600)
+        if hasattr(analyzer, 'distances'):
+            for idx1, idx2, dist_px, p1, p2 in analyzer.distances:
+                dist_mm = float(analyzer.get_mm_distance_for_pair(dist_px, idx1, idx2, frame.shape))
+                reflections_data.append({
+                    'pair': (int(idx1), int(idx2)),
+                    'dist_mm': dist_mm
+                })
         
-        # --- NUEVA LÓGICA INDEPENDIENTE PARA RESISTENCIAS ---
-        resistencia_msg = ""
-        resistencia_detections = []
-        if mode == 'resistencias':
-             # Ejecutar el análisis específico (sin tocar el mapeador de tizas)
-             # res_img ya fue generado arriba
-             resistencia_detections = [det.get('class', 'Unknown') for det in getattr(analyzer, 'detections', [])]
-             on_count = sum(1 for s in resistencia_detections if "ON" in s.upper())
-             off_count = sum(1 for s in resistencia_detections if "OFF" in s.upper())
-             resistencia_msg = f"Detectado: {len(resistencia_detections)} Muletillas. (ON: {on_count}, OFF: {off_count})"
-             
-             # IMPORTANTE: No tocamos off_switches ni target_setpoint, devolvemos los últimos conocidos 
-             # de la lógica de tizas para que el usuario siga viendo su mapa.
-             if 'status_msg' not in locals(): # Si no venimos de procesar tizas en este frame
-                 off_switches, status_msg, global_chalks, extra_data = chalk_mapper.get_last_state()
-                 target_setpoint = extra_data.get('target_setpoint', 600)
-                 cooling_mode = extra_data.get('cooling_mode', False)
-        elif mode != 'tizas':
-            # Caso para cualquier otro modo que no sea tizas ni resistencias
-            off_switches = []
-            target_setpoint = 600
-            cooling_mode = False
-            global_chalks = []
+        off_switches, status_msg, global_chalks, extra_data = chalk_mapper.determine_switches_to_off(
+            chalks_data, reflections_data, camera_id=data.get('camera_id', 'CAM1')
+        )
 
-
-        #Obtención de mensaje de resultado consolidado
-        final_display_msg = resistencia_msg if mode == 'resistencias' else (status_msg if 'status_msg' in locals() else "No se detectaron tizas.")
-        
-        if not final_display_msg and getattr(analyzer, 'distances', None):
-             dist_px = analyzer.distances[0][2]
-             dist_mm_res = analyzer.pixels_to_mm(dist_px, frame.shape)
-             final_display_msg = f"Tiza detectada a {dist_mm_res:.1f} mm."
-
-        #Decodificación de resultado a Base64
-        _, buffer = cv2.imencode('.jpg', res_img)
-        result_b64 = base64.b64encode(buffer).decode('utf-8')
-        
-        #LOGGING: Guardar imagen PROCESADA (con dibujos de detecciones y distancias)
-        try:
-            # Selección de carpeta destino según el modo
-            subfolder_proc = "captures_muletillas_processed" if mode == 'resistencias' else "captures_processed"
-            processed_log_path = os.path.join(os.getcwd(), "logs", subfolder_proc)
-            os.makedirs(processed_log_path, exist_ok=True)
-            
-            # Prefijo dinámico para identificar rápido muletillas
-            prefix = "muletilla_" if mode == 'resistencias' else "proc_"
-            cv2.imwrite(os.path.join(processed_log_path, f"{prefix}{timestamp}.jpg"), res_img)
-        except Exception as log_proc_e:
-            print(f"Error logging processed image: {log_proc_e}")
-        
-        #Obtención de mapa de profundidad si está disponible
-        depth_b64 = None
-        if analyzer.depth_engine is not None:
-             depth_img = analyzer.get_depth_map_image(target_shape=frame.shape, original_image=frame)
-             if depth_img is not None:
-                  _, d_buffer = cv2.imencode('.jpg', depth_img)
-                  depth_b64 = base64.b64encode(d_buffer).decode('utf-8')
-                  
-                  #LOGGING: Guardar MAPA DE PROFUNDIDAD
-                  try:
-                      depth_log_path = os.path.join(os.getcwd(), "logs", "depth_maps")
-                      os.makedirs(depth_log_path, exist_ok=True)
-                      cv2.imwrite(os.path.join(depth_log_path, f"depth_{timestamp}.jpg"), depth_img)
-                  except Exception as log_depth_e:
-                      print(f"Error logging depth map: {log_depth_e}")
-        
-        return jsonify({
+        # API CONTRACT RESPONSE
+        response = {
             'success': True,
-            'image': f"data:image/jpeg;base64,{result_b64}",
-            'depth_image': f"data:image/jpeg;base64,{depth_b64}" if depth_b64 else None,
-            'message': final_display_msg,
-            'status_msg': status_msg, # Para el grid de resistencias (siempre presente)
-            'off_switches': off_switches,
-            'target_setpoint': target_setpoint,
-            'cooling_mode': cooling_mode,
-            'detections': resistencia_detections if mode == 'resistencias' else [d['class'] for d in getattr(analyzer, 'detections', [])],
-            'is_resistance_mode': (mode == 'resistencias'),
-            'reflections': reflections_data if 'reflections_data' in locals() else [],
-            'global_chalks': global_chalks if 'global_chalks' in locals() else [],
-            'oven_config': chalk_mapper.config['resistors'],
-            'camera_config': chalk_mapper.config['cameras'],
-            'full_config': chalk_mapper.config,
-            'active_camera': camera_id
-        })
+            'source_type': source_type,
+            'raw_detections': {
+                'count': len(getattr(analyzer, 'detections', [])),
+                'classes': [d['class'] for d in getattr(analyzer, 'detections', [])]
+            },
+            'processed_metrics': {
+                'distances_mm': [r['dist_mm'] for r in (reflections_data if 'reflections_data' in locals() else [])],
+                'global_chalks': global_chalks,
+                'monitoring': chalk_mapper.global_state.get('last_decision', {}).get('processed_metrics', {})
+            },
+            'control_signals': {
+                'off_list': off_switches,
+                'target_setpoint': extra_data.get('target_setpoint', 600),
+                'phase': extra_data.get('phase', 'UNKNOWN'),
+                'alert': extra_data.get('alert', None)
+            },
+            'visual_payload': {
+                'image': f"data:image/jpeg;base64,{base64.b64encode(cv2.imencode('.jpg', res_img)[1]).decode('utf-8')}"
+            }
+        }
+        return jsonify(response)
 
     except Exception as e:
-        print(f"Error processing: {e}")
-        return jsonify({'success': False, 'error': str(e)})
+        print(f"CRITICAL API ERROR: {e}")
+        return jsonify({'success': False, 'error': str(e)}), 500
 
 @app.route('/reset_mapping', methods=['POST'])
 def reset_mapping():

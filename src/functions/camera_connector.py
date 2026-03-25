@@ -37,78 +37,106 @@ Requisitos en Raspberry Pi:
 pip install flask opencv-python-headless
 """
 
-"""
-Módulo de Conexión de Cámara:
-Gestiona la conexión de red con cámaras IP, especialmente Raspberry Pi.
-Abstrae la complejidad de conectarse a un stream MJPEG (HTTP) o RTSP.
-
-Lógica:
--RPICamera: Clase que construye la URL correcta (http://ip:puerto) y usa OpenCV para abrir el flujo de datos.
--get_frame: Recupera la imagen más reciente del buffer para asegurar baja latencia.
--Manejo de errores: Detecta si la cámara se desconecta o no responde.
-"""
 import cv2
 import time
+import base64
+import numpy as np
+import os
+import requests
+from typing import Tuple, Optional, Union
 
-class RPICamera:
-    def __init__(self, ip_address: str, port: str = "8080", protocol: str = "http"):
-        """
-        Inicializa la conexión con la cámara de la Raspberry Pi.
-        
-        Args:
-            ip_address (str): Dirección IP de la Raspberry Pi (ej. 172.16.50.102).
-            port (str): Puerto donde se emite el stream (default 8080 para mjpg-streamer).
-            protocol (str): Protocolo de conexión 'http' o 'rtsp'.
-        """
-        self.ip = ip_address
-        self.port = port
-        self.protocol = protocol
+class HybridCameraManager:
+    """
+    Gestiona la ingesta híbrida de imágenes:
+    1. Modo Reactivo: Procesa Base64 enviado por el cliente.
+    2. Modo Pasivo/Monitoreo: Captura periódicamente de un stream RTSP/HTTP.
+    """
+    def __init__(self, rtsp_url: Optional[str] = None, sampling_interval: int = 60):
+        self.rtsp_url = rtsp_url
+        self.sampling_interval = sampling_interval
+        self.last_sampling_time = 0
         self.cap = None
-        self.url = self._build_url()
 
-    def _build_url(self):
-        #Construir la URL completa basada en los parámetros
-        if self.protocol == "rtsp":
-            #Ejemplo: rtsp://172.16.50.102:8554/stream
-            return f"rtsp://{self.ip}:{self.port}"
-        elif self.protocol == "http":
-            #Ejemplo: http://172.16.50.102:8080/?action=stream
-            return f"http://{self.ip}:{self.port}"
-        else:
-            return f"{self.protocol}://{self.ip}:{self.port}"
-
-    def connect(self):
-        """Intenta abrir la conexión con el stream de video."""
-        print(f"Intentando conectar a la cámara en: {self.url}")
-        self.cap = cv2.VideoCapture(self.url)
-        
-        if not self.cap.isOpened():
-            print("Error: No se pudo abrir el stream de video. Verifica la IP y que el servidor de streaming esté activo.")
-            return False
-        
-        print("Conexión exitosa con la cámara Raspberry Pi.")
-        return True
-
-    def get_frame(self):
-        """Lee el siguiente frame del stream."""
-        if self.cap is None or not self.cap.isOpened():
+    def decode_base64(self, base64_string: str) -> Tuple[bool, Optional[np.ndarray]]:
+        """Decodifica una imagen en Base64 a un array de NumPy (OpenCV)."""
+        try:
+            if "," in base64_string:
+                base64_string = base64_string.split(",")[1]
+            decoded = base64.b64decode(base64_string)
+            nparr = np.frombuffer(decoded, np.uint8)
+            frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+            return (True, frame) if frame is not None else (False, None)
+        except Exception as e:
+            print(f"Error decodificando Base64: {e}")
             return False, None
+
+    def get_passive_frame(self) -> Tuple[bool, Optional[np.ndarray]]:
+        """Captura un frame del stream (RTSP/HTTP/USB) de forma robusta."""
+        if self.rtsp_url is None:
+            return False, None
+            
+        current_time = time.time()
+        if current_time - self.last_sampling_time < self.sampling_interval:
+            return False, None
+
+        # --- CASO A: URL de Imagen Estática (Snapshot) ---
+        url_str = str(self.rtsp_url).lower()
+        if url_str.startswith("http") and any(url_str.endswith(ext) for ext in [".jpg", ".jpeg", ".png"]):
+            try:
+                resp = requests.get(self.rtsp_url, timeout=3)
+                if resp.status_code == 200:
+                    nparr = np.frombuffer(resp.content, np.uint8)
+                    frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+                    if frame is not None:
+                        self.last_sampling_time = current_time
+                        return True, frame
+            except Exception as e:
+                print(f"Error cargando snapshot HTTP: {e}")
+                return False, None
+
+        # --- CASO B: Stream de Video (RTSP/MJPEG/USB) ---
+        # Forzar TCP para RTSP (más estable que UDP en redes inestables)
+        if "rtsp" in url_str:
+            os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "rtsp_transport;tcp"
+
+        if self.cap is None or not self.cap.isOpened():
+            print(f"Intentando abrir stream: {self.rtsp_url}")
+            
+            # --- MEJORA PARA WINDOWS Y WEBCAMS ---
+            if isinstance(self.rtsp_url, int):
+                # Usar CAP_DSHOW en Windows evita errores de backend como 'obsensor'
+                self.cap = cv2.VideoCapture(self.rtsp_url, cv2.CAP_DSHOW)
+            else:
+                self.cap = cv2.VideoCapture(self.rtsp_url)
+                
+            # Configurar timeouts
+            self.cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000) 
+            
+        if self.cap.isOpened():
+            ret, frame = self.cap.read()
+            if ret:
+                self.last_sampling_time = current_time
+                return True, frame
+            else:
+                # Si falló la lectura, cerramos para reintentar en el próximo intervalo
+                self.cap.release()
+                self.cap = None
         
-        return self.cap.read()
+        return False, None
 
     def release(self):
-        """Libera los recursos."""
         if self.cap:
             self.cap.release()
+            self.cap = None
 
-#Función helper para uso rápido
-def get_rpi_stream_connection(ip):
-    #Configuración por defecto común para mjpg-streamer
-    #Si la Pi usa otro sistema (como libcamera-vid con RTSP), cambiar aquí.
-    #Ejemplo RTSP: cam = RPICamera(ip, port="8554", protocol="rtsp")
+# Mantenemos compatibilidad con el código anterior si es necesario
+class RPICamera:
+    def __init__(self, ip_address: str, port: str = "5310", protocol: str = "http"):
+        self.url = f"{protocol}://{ip_address}:{port}"
+        self.cap = cv2.VideoCapture(self.url)
     
-    cam = RPICamera(ip, port="5310", protocol="http")
-    if cam.connect():
-        return cam
-    else:
-        return None
+    def get_frame(self):
+        return self.cap.read() if self.cap else (False, None)
+    
+    def release(self):
+        if self.cap: self.cap.release()

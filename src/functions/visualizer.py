@@ -80,9 +80,9 @@ def draw_distance_lines(image: np.ndarray,
         # Desplazar el texto un poco a la derecha de la línea para evitar solapamiento con Z:nnnmm
         text_pos = (midpoint[0] + 15, midpoint[1])
         
-        # Fondo negro para texto
+        # Fondo oscuro suave (Navy/Slate) para texto en lugar de negro puro
         (tw, th), _ = cv2.getTextSize(text_str, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
-        cv2.rectangle(output, (text_pos[0], text_pos[1] - th - 5), (text_pos[0] + tw, text_pos[1] + 5), (0,0,0), -1)
+        cv2.rectangle(output, (text_pos[0], text_pos[1] - th - 5), (text_pos[0] + tw, text_pos[1] + 5), (42, 34, 28), -1)
         
         # Texto Verde
         cv2.putText(output, text_str, text_pos,

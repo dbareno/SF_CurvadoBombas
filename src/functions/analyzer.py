@@ -74,6 +74,7 @@ class BaseAnalyzer:
         self.ai_confidence_threshold = 0.5 # Default fallback
         self.camera_id = "CAM_PILOTO"
         self.use_pos_rules = False
+        self.depth_error_count = 0
 
     def update_control_params(self, **kwargs):
         """Actualiza parámetros de control dinámicamente."""
@@ -137,6 +138,12 @@ class BaseAnalyzer:
             if z1 is not None and z2 is not None:
                 avg_local_z = (z1 + z2) / 2.0
                 return self.pixels_to_mm(dist_px, image_shape, distance_mm_override=avg_local_z)
+
+    def get_depth_map_image(self, target_shape: Tuple[int, int] = None, original_image: np.ndarray = None) -> np.ndarray:
+        """Genera una visualización del mapa de profundidad actual usando el visualizador."""
+        if self.depth_map is None:
+            return np.zeros((100, 100, 3), dtype=np.uint8)
+        return viz.visualize_depth_map(self.depth_map, target_shape=target_shape, original_image=original_image)
 
         # 1. Metodo Base: Tamaño de Referencia Local (Ancho conocido de la tiza)
         if not self.use_fixed_depth and self.known_width_mm and self.known_width_mm > 0:
@@ -375,7 +382,11 @@ class BaseAnalyzer:
                         avg_const = self.max_depth_limit_mm * min_val
                     
                     print(f"--- ANCLAJE AL FONDO OK (Fondo Ref: {self.max_depth_limit_mm}mm) ---")
-            
+                    self.depth_error_count = 0 # Reset error count on success
+                else:
+                    self.depth_error_count += 1
+            else:
+                self.depth_error_count = 0
         for det in self.detections:
             cnt = det.get('contour')
             if cnt is None: continue
