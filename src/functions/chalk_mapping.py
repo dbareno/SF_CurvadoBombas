@@ -1,11 +1,13 @@
 import time
 import os
 import json
+import datetime
 import numpy as np
 import matplotlib.pyplot as plt
 from abc import ABC, abstractmethod
 from typing import List, Dict, Tuple, Optional, Any
 from src.functions.analyzer import RoboflowAnalyzer, ContourAnalyzer
+from src.functions.mongo_connector import MongoConnector
 
 class FurnaceState(ABC):
     @abstractmethod
@@ -113,6 +115,14 @@ class ChalkMappingSystem:
             "last_decision": {"off_list": [], "status_msg": "", "extra_data": {}}
         }
         self.camera_history = {}
+        
+        # 5. Inicializar el conector MongoDB para trazabilidad
+        try:
+            self.mongo = MongoConnector()
+            print("MongoDB Connector inicializado para trazabilidad.")
+        except Exception as e:
+            print(f"Error inicializando MongoDB: {e}")
+            self.mongo = None
 
     def _load_config(self, path):
         if not os.path.exists(path):
@@ -259,6 +269,23 @@ class ChalkMappingSystem:
                 "depth_failsafe": self.depth_failsafe_active
             }
         }
+
+        # 5. GUARDAR TRAZABILIDAD EN MONGODB
+        if self.mongo and self.mongo.client:
+             try:
+                 document = {
+                     "timestamp": now_ts,
+                     "iso_time": datetime.datetime.fromtimestamp(now_ts).isoformat(),
+                     "camera_id": camera_id,
+                     "status_msg": status_msg,
+                     "off_list": off_list,
+                     "extra_data": extra_data,
+                     "metrics": self.global_state["last_decision"]["processed_metrics"],
+                     "num_chalks": len(global_chalks)
+                 }
+                 self.mongo.insert_single_document(document)
+             except Exception as e:
+                 print(f"Error al guardar trazabilidad en Mongo: {e}")
         
         return off_list, status_msg, global_chalks, extra_data
 
