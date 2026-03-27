@@ -60,6 +60,7 @@ latest_data = {
     "off_list": [],
     "state": "TRABAJO",
     "alerts": [],
+    "global_chalks": [],
     "heartbeat": time.time()
 }
 
@@ -168,6 +169,7 @@ def processing_loop():
                 latest_data["metrics"]["inertia_speed"] = chalk_mapper.global_state["last_decision"]["processed_metrics"].get("avg_velocity_mm_s", 0)
                 latest_data["off_list"] = off_list
                 latest_data["state"] = extra_data.get('phase', 'TRABAJO')
+                latest_data["global_chalks"] = global_chalks
                 latest_data["alerts"] = [extra_data['alert']] if 'alert' in extra_data else []
                 latest_data["heartbeat"] = time.time()
                 
