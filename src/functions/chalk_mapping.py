@@ -1,3 +1,13 @@
+"""
+Sistema de Mapeo de Tizas y Lógica de Control de Horno:
+Traduce las detecciones de píxeles en coordenadas reales (mm) y gestiona los estados de cocción.
+
+Componentes:
+- FurnaceState: Implementa el patrón 'State' para manejar los modos: TRABAJO, FRENADO, ARRIBO y ENFRIAMIENTO.
+- ChalkMappingSystem: El orquestador principal que fusiona datos de múltiples cámaras, 
+  mantiene el historial de velocidad y decide qué resistencias apagar (frenado predictivo).
+- Integración: Reporta trazabilidad a MongoDB y guarda configuraciones en oven_config.json.
+"""
 import time
 import os
 import json

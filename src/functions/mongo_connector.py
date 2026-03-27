@@ -1,3 +1,11 @@
+"""
+Conector de Persistencia MongoDB:
+Este módulo gestiona la conexión y las operaciones CRUD con la base de datos NoSQL.
+Se utiliza principalmente para la trazabilidad de las decisiones de la IA y el registro de eventos.
+
+Configuración:
+- Requiere un archivo 'data_loader/mongo.env' con las variables MONGO_HOST, MONGO_DATABASE, MONGO_COLLECTION.
+"""
 from dotenv import load_dotenv
 from pymongo import MongoClient, collection, database, DESCENDING
 import os

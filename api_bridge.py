@@ -1,3 +1,14 @@
+"""
+API de Visión Robotizada (Bridge):
+Este script es el corazón de la inteligencia artificial en el servidor.
+Gestiona el acceso a las cámaras RTSP y procesa las imágenes para la toma de decisiones críticas.
+
+Funcionalidades:
+- Stream de video (MJPEG) de 3 cámaras simultáneas.
+- Integración con Roboflow para la detección de tizas y papel cerámico.
+- Cálculo de distancias y toma de decisiones para apagar resistencias (off_list).
+- Provee los datos necesarios para el Dashboard de escritorio y el plc_bridge.
+"""
 import base64
 import cv2
 import datetime
