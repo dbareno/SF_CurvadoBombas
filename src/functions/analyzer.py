@@ -37,6 +37,8 @@ except Exception as e:
     print(f"DEBUG: Unexpected error loading DepthEstimator: {e}")
     DepthEstimator = None
 
+import src.core.geometry_validator as validator
+
 class BaseAnalyzer:
     def __init__(self):
         self.contours = []
@@ -460,8 +462,24 @@ class RoboflowAnalyzer(BaseAnalyzer):
                 else:
                     x, y, w, h = pred['x'], pred['y'], pred['width'], pred['height']
                     cnt = np.array([[[int(x-w/2), int(y-h/2)]], [[int(x+w/2), int(y-h/2)]], [[int(x+w/2), int(y+h/2)]], [[int(x-w/2), int(y+h/2)]]], dtype=np.int32)
-                self.contours.append(cnt)
-                self.detections.append({'class': class_name, 'confidence': confidence, 'contour': cnt})
+                
+                # --- FILTRADO DINÁMICO POR X_PERCENTAGE (Correlacionador) ---
+                h_img, w_img = image.shape[:2]
+                center_x = pred['x']
+                perc_x = (center_x / w_img) * 100
+                
+                expected_percs = validator.get_search_zones()
+                # Si hay reglas de busqueda activas, validar cercania (tolerancia 15%)
+                is_valid_zone = True
+                if expected_percs:
+                    is_valid_zone = any(abs(perc_x - ep) < 15 for ep in expected_percs)
+                
+                if is_valid_zone:
+                    self.contours.append(cnt)
+                    self.detections.append({'class': class_name, 'confidence': confidence, 'contour': cnt})
+                else:
+                    # Ignorar tizas fuera de la zona esperada segun el correlacionador
+                    pass
 
         if task_type == 'resistencias':
              self.contours.sort(key=lambda c: cv2.boundingRect(c)[0])
