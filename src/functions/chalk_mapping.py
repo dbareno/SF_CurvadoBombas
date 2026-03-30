@@ -12,7 +12,9 @@ import time
 import os
 import json
 import datetime
+import logging
 import numpy as np
+from src.functions.sql_bridge import SQLBridge
 import matplotlib.pyplot as plt
 from abc import ABC, abstractmethod
 from typing import List, Dict, Tuple, Optional, Any
@@ -110,6 +112,11 @@ class ChalkMappingSystem:
         self.current_setpoint = self.config['control_params'].get('work_setpoint', 600)
         self.depth_failsafe_active = False
 
+        # 5. Inicializar el puente SQL para sincronizacion dinamica
+        self.sql_bridge = SQLBridge()
+        self.last_sql_check = 0
+        self.sql_poll_interval = 2.0 # Segundos entre consultas a SQL
+
         # Sincronizar parámetros iniciales
         self.analyzer.update_control_params(
             thermal_inertia_constant=self.config['control_params'].get('thermal_inertia_constant', 0.5),
@@ -166,6 +173,7 @@ class ChalkMappingSystem:
             sensor_height_mm=p.get('sensor_height_mm', 4.5), 
             max_depth_limit_mm=p.get('max_depth_limit_mm', 2337.0)
         )
+        self.analyzer.loading_id = p.get('active_loading_id', None)
         self.analyzer.update_control_params(
             thermal_inertia_constant=p.get('thermal_inertia_constant', 0.5),
             min_stop_distance_mm=p.get('min_stop_distance_mm', 2.0),
@@ -200,7 +208,18 @@ class ChalkMappingSystem:
         k_inertia = params.get('thermal_inertia_constant', 0.5)
         min_stop = params.get('min_stop_distance_mm', 2.0)
         
-        # 1. ACTUALIZAR MEMORIA Y CÁLCULO DE VELOCIDAD (Derivada precisa)
+        # 0. SINCRONIZACION SQL (Polling Eficiente de Cargues Activos)
+        if now_ts - self.last_sql_check > self.sql_poll_interval:
+            sql_data = self.sql_bridge.get_active_loading_data()
+            if sql_data:
+                new_loading_id = sql_data[0]['id_cargue']
+                if new_loading_id != self.analyzer.loading_id:
+                    logging.info(f"Sincronizacion SQL -> Nuevo Cargue Detectado: {new_loading_id}. Actualizando mascara.")
+                    self.analyzer.loading_id = new_loading_id
+            self.last_sql_check = now_ts
+
+        # 1. CONFIGURAR ANALYZER PARA ESTA CAMARA
+        cam_conf = next((c for c in self.config['cameras'] if c['id'] == camera_id), self.config['cameras'][0])
         self.global_state["cameras"][camera_id] = {"chalks": chalks, "reflections": reflections, "timestamp": now_ts}
         
         global_chalks = []
