@@ -1,66 +1,88 @@
-"""
-PUENTE MODBUS - MODO ESCÁNER (Buscando al PLC)
-- Prueba puerto 10002.
-- Prueba IDs: 0 y 1.
-- Prueba Direcciones: 0 y 2048.
-"""
-
+import socket
 import time
-import logging
-from pymodbus.client import ModbusTcpClient
 
+# --- CONFIGURACIÓN ---
 PLC_IP = "127.0.0.1"
 PLC_PORT = 10002
+STATION_ID = 1  # <--- REVISA ESTO EN COMMGR. Si no funciona, prueba con 0.
 
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - [AUTO-SCAN] - %(message)s')
-logger = logging.getLogger(__name__)
+def calcular_lrc(lista_bytes):
+    """Calcula el checksum LRC para Modbus ASCII"""
+    suma = sum(lista_bytes) & 0xFF
+    lrc = (0x100 - suma) & 0xFF
+    return lrc
 
-def test_write(client, address, unit):
-    """Intenta escribir y retorna True si el PLC respondió."""
+def generar_trama(id_esclavo, funcion, direccion, encender):
+    """Genera la cadena ASCII exacta: : [ID][FC][ADDR][DATA][LRC] \r\n"""
+    valor = 0xFF00 if encender else 0x0000
+    
+    # Construimos el cuerpo en bytes para calcular el LRC
+    cuerpo = [
+        id_esclavo,
+        funcion,
+        (direccion >> 8) & 0xFF,
+        direccion & 0xFF,
+        (valor >> 8) & 0xFF,
+        valor & 0xFF
+    ]
+    
+    lrc = calcular_lrc(cuerpo)
+    
+    # Convertimos a string Hexadecimal
+    cadena_hex = "".join(f"{b:02X}" for b in cuerpo)
+    trama_final = f":{cadena_hex}{lrc:02X}\r\n"
+    return trama_final.encode('ascii')
+
+def enviar_comando(sock, id_m, estado):
+    """Calcula, envía y espera respuesta del PLC"""
+    # M0 es 2048 (0x0800). Entonces M101 es 2048 + 101 = 2149
+    direccion = 2048 + id_m
+    trama = generar_trama(STATION_ID, 5, direccion, estado)
+    
+    accion = "ON" if estado else "OFF"
+    print(f"M{id_m} (Dir {direccion}) -> {accion}...", end=" ", flush=True)
+    
     try:
-        # Probamos escribir con la función 15 (múltiples) que es más tolerante
-        response = client.write_coils(address, [True], slave=unit)
-        if not response.isError():
-            return True
-    except:
-        pass
-    return False
+        # Limpiar basura del buffer
+        sock.setblocking(False)
+        try:
+            while sock.recv(1024): pass
+        except:
+            pass
+        sock.setblocking(True)
+
+        # Enviar y recibir
+        sock.sendall(trama)
+        sock.settimeout(1.0)
+        respuesta = sock.recv(1024)
+        print(f"OK! [{respuesta.decode().strip()}]")
+        return True
+    except socket.timeout:
+        print("TIMEOUT (El PLC no responde)")
+        return False
+    except Exception as e:
+        print(f"ERROR: {e}")
+        return False
 
 def main():
-    logger.info(f"Iniciando escaneo de PLC en {PLC_IP}:{PLC_PORT}...")
-    client = ModbusTcpClient(PLC_IP, port=PLC_PORT, timeout=3)
-    
-    if not client.connect():
-        logger.error("No se pudo conectar al puerto 10002.")
-        return
+    print(f"Conectando a {PLC_IP}:{PLC_PORT}...")
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.connect((PLC_IP, PLC_PORT))
+        print("¡Conectado!\n")
 
-    # Combinaciones a probar
-    scan_configs = [
-        {"id": 1, "offset": 2048, "desc": "Estándar Delta (ID 1, Offset 2048)"},
-        {"id": 0, "offset": 2048, "desc": "Broadcast Delta (ID 0, Offset 2048)"},
-        {"id": 1, "offset": 0,    "desc": "Mapeo Directo (ID 1, Offset 0)"},
-        {"id": 0, "offset": 0,    "desc": "Mapeo Directo (ID 0, Offset 0)"},
-    ]
+        # --- ACCIÓN: APAGAR M101 HASTA M114 ---
+        print("Iniciando limpieza de marcas M101-M114...")
+        for i in range(101, 115):
+            enviar_comando(s, i, False)
+            time.sleep(0.05) # Delay para no saturar el simulador
 
-    while True:
-        for config in scan_configs:
-            logger.info(f"Buscando PLC: {config['desc']}...")
-            if test_write(client, config['offset'], config['id']):
-                logger.info(f"¡ÉXITO! El PLC respondió en ID {config['id']} con Dirección {config['offset']}")
-                
-                # Una vez encontrado, nos quedamos en este modo
-                while True:
-                    logger.info(f"Simulando encendido de M0 en {config['desc']}...")
-                    client.write_coils(config['offset'], [True], slave=config['id'])
-                    time.sleep(2)
-                    logger.info(f"Simulando apagado de M0...")
-                    client.write_coils(config['offset'], [False], slave=config['id'])
-                    time.sleep(2)
-            else:
-                logger.warning(f"Sin respuesta en {config['desc']}. Probando siguiente...")
-        
-        logger.info("Ciclo de escaneo terminado sin éxito. Reintentando en 5 segundos...")
-        time.sleep(5)
+        print("\nTarea finalizada.")
+
+    except Exception as e:
+        print(f"No se pudo conectar: {e}")
+    finally:
+        s.close()
 
 if __name__ == "__main__":
     main()

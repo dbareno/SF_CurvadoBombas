@@ -1,125 +1,129 @@
 """
-Puente de Comunicación Modbus TCP para PLC:
-Este script actúa como un intermediario entre la API de Visión (IA) y el PLC de la planta.
+PUENTE DE COMUNICACIÓN MONGODB -> PLC (MODBUS ASCII VÍA SOCKETS)
+DISEÑO ROBUSTO CON CONTROL DE CAMBIOS DE ESTADO
 
-Lógica:
-1. Lee los resultados de la IA desde el endpoint /vision/latest (off_list).
-2. Se conecta al PLC mediante Modbus TCP.
-3. Mapea los nombres de las resistencias a direcciones de memoria M (Coils).
-4. Escribe el estado (True/False) en el PLC para el control físico de las resistencias.
+Este script actúa como un daemon que:
+1. Consulta continuamente MongoDB para obtener la última decisión de la IA.
+2. Solo envía comandos al PLC si detecta que la decisión ha CAMBIADO (evita saturación).
+3. Utiliza Modbus ASCII mediante sockets puros para compatibilidad con Delta DVP.
 """
+
+import socket
 import time
-import requests
+import os
+import sys
 import logging
-from pymodbus.client import ModbusTcpClient
-from pymodbus.exceptions import ModbusException
 
-# Configuración del servidor API de Visión (Donde la IA reporta)
-VISION_API_URL = "http://localhost:8310/vision/latest"
-POLL_INTERVAL_SEC = 10 # Frecuencia de lectura (segundos)
+# Añadir el directorio raíz al path para poder importar desde src
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '.')))
 
-# Configuración del PLC
-PLC_IP = "[IP_ADDRESS]" # Cambiar por la IP real del PLC
-PLC_PORT = "[IP_PORT]"        # Puerto Modbus TCP por defecto
+# Importamos el conector nativo de MongoDB del proyecto
+from src.functions.mongo_connector import MongoConnector
 
-# Mapeo de resistencias (strings devueltos por la IA) a direcciones Modbus (Coils/Registros M)
-# Modificar los valores numéricos (0, 1, 2...) por la dirección Coil real mapeada a los registros M libres del PLC.
+# --- CONFIGURACIÓN ---
+POLL_INTERVAL_SEC = 10  # Frecuencia de consulta a MongoDB
+PLC_IP = "127.0.0.1"
+PLC_PORT = 10002
+STATION_ID = 1  
+
+# MAPEAMIENTO FÍSICO: ID de IA -> Número de Marca M
 PLC_MAPPING = {
-    "IZQ_TECHO_A": 0,    # M0.0
-    "IZQ_TECHO_B": 1,    # M0.1
-    "IZQ_TECHO_C": 2,    # M0.2
-    "CEN_TECHO": 3,      # M0.3
-    "DER_TECHO_C": 4,    # M0.4
-    "DER_TECHO_B": 5,    # M0.5
-    "DER_TECHO_A": 6,    # M0.6
-    "IZQ_FRENTE": 7,     # M0.7
-    "CEN_FRENTE": 8,     # M1.0
-    "DER_FRENTE": 9,     # M1.1
-    "IZQ_FONDO": 10,     # M1.2
-    "CEN_FONDO": 11,     # M1.3
-    "DER_FONDO": 12,     # M1.4
-    "IZQ_PUERTA": 13,    # M1.5
-    "DER_PUERTA": 14    # M1.6
+    "IZQ_TECHO_A": 100, "IZQ_TECHO_B": 101, "IZQ_TECHO_C": 102,
+    "CEN_TECHO": 103,   "DER_TECHO_C": 104, "DER_TECHO_B": 105, "DER_TECHO_A": 106,
+    "IZQ_FRENTE": 107,  "CEN_FRENTE": 108,  "DER_FRENTE": 109,
+    "IZQ_FONDO": 110,   "CEN_FONDO": 111,   "DER_FONDO": 112,
+    "IZQ_PUERTA": 113,  "DER_PUERTA": 114
 }
 
-# Configuración de logs para ver en consola
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - [PLC-BRIDGE-MONITOR] - %(message)s')
 logger = logging.getLogger(__name__)
 
-def update_plc(client, off_list):
-    """
-    Toma la lista de resistencias que la IA decide APAGAR y sincroniza las Coils del PLC.
-    """
-    for res_name, modbus_address in PLC_MAPPING.items():
-        try:
-            # Lógica:
-            # Si el string está en "off_list", significa que hay que APAGAR la resistencia -> False (0 logic)
-            # Si NO está en "off_list", entonces debe estar ENCENDIDA -> True (1 logic)
-            # NOTA: Cambia "True" y "False" si la lógica de relés/contactores está invertida.
-            valor_a_escribir = False if res_name in off_list else True
-            
-            # Escribir en un Coil del PLC usando la Función Modbus 05 (Write Single Coil)
-            response = client.write_coil(modbus_address, valor_a_escribir)
-            
-            if response.isError():
-                logger.error(f"Error escribiendo en dirección {modbus_address} ({res_name})")
-            else:
-                estado_str = "APAGADA (0)" if not valor_a_escribir else "ENCENDIDA (1)"
-                logger.debug(f"Resistencia {res_name} (Coil: {modbus_address}) -> {estado_str}")
-                
-        except ModbusException as e:
-            logger.error(f"Excepción Modbus al escribir {res_name}: {e}")
+# --- MEMORIA INTERNA ---
+ultimo_off_list_procesado = None # Para detectar cambios reales
+
+def calcular_lrc(lista_bytes):
+    suma = sum(lista_bytes) & 0xFF
+    lrc = (0x100 - suma) & 0xFF
+    return lrc
+
+def generar_trama_ascii(id_esclavo, funcion, direccion_modbus, estado):
+    valor = 0xFF00 if estado else 0x0000
+    cuerpo = [id_esclavo, funcion, (direccion_modbus>>8)&0xFF, direccion_modbus&0xFF, (valor>>8)&0xFF, valor&0xFF]
+    lrc = calcular_lrc(cuerpo)
+    cadena_hex = "".join(f"{b:02X}" for b in cuerpo)
+    return f":{cadena_hex}{lrc:02X}\r\n".encode('ascii')
+
+def enviar_modbus_socket(sock, id_m, estado_encendido):
+    direccion = 2048 + id_m  # Base Delta DVP
+    trama = generar_trama_ascii(STATION_ID, 5, direccion, estado_encendido)
+    try:
+        sock.sendall(trama)
+        sock.settimeout(0.3)
+        sock.recv(1024) # Recibimos respuesta pero no la bloqueamos
+        return True
+    except:
+        return False
 
 def main():
-    logger.info(f"Iniciando puente Modbus TCP. Conectando al PLC en {PLC_IP}:{PLC_PORT}...")
+    global ultimo_off_list_procesado
+    logger.info("Puente de Control Iniciado. Escuchando MongoDB...")
     
-    # Iniciar cliente Modbus TCP
-    client = ModbusTcpClient(PLC_IP, port=PLC_PORT)
-    
-    if not client.connect():
-        logger.error("No se pudo conectar al PLC. Verifica la IP, puerto, ping y el cable de red.")
+    try:
+        mongo = MongoConnector()
+        if not mongo.client:
+            logger.error("No se pudo iniciar conexión con MongoDB. Abortando.")
+            return
+    except Exception as e:
+        logger.error(f"Error de inicialización: {e}")
         return
 
-    logger.info("¡Conectado al PLC Modbus exitosamente! Iniciando ciclo de monitoreo...")
+    while True:
+        try:
+            # Consultamos la base de datos
+            doc = mongo.get_last_document({})
+            if not doc:
+                logger.warning("Base de datos vacía. Esperando...")
+                time.sleep(POLL_INTERVAL_SEC)
+                continue
 
-    try:
-        while True:
-            try:
-                # 1. Hacer pooling al servidor web de Visión (IA) 
-                response = requests.get(VISION_API_URL, timeout=2)
+            current_off_list = doc.get("off_list", [])
+            ts = doc.get("iso_time", "N/A")
+
+            # 1. ¿Ha cambiado la decisión desde la última vez?
+            if current_off_list == ultimo_off_list_procesado:
+                # No hay cambios, no saturamos el PLC
+                time.sleep(POLL_INTERVAL_SEC)
+                continue
+
+            # 2. Hay cambio: Actualizamos PLC
+            logger.info("*" * 50)
+            logger.info(f"NUEVA DECISIÓN DETECTADA [{ts}]")
+            logger.info(f"Ristencias a apagar: {current_off_list if current_off_list else 'NINGUNA'}")
+            logger.info("*" * 50)
+
+            # Escribir comandos mediante socket
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.settimeout(2.0)
+                s.connect((PLC_IP, PLC_PORT))
                 
-                if response.status_code == 200:
-                    data = response.json()
+                for res_id, m_number in PLC_MAPPING.items():
+                    # Definimos el nuevo estado lógico
+                    deberia_estar_encendido = False if res_id in current_off_list else True
                     
-                    # Lista de resistencias que la IA detectó como necesarias para apagar
-                    off_list = data.get("off_list", [])
-                    
-                    # Si alguna resistencia se manda apagar, hacer un log informativo
-                    if off_list:
-                        logger.info(f"IA dictamina apagar estas resistencias: {off_list}")
-                    
-                    # 2. Enviar esta información directamente a memoria M (Coils) del PLC
-                    if client.connected:
-                        update_plc(client, off_list)
-                    else:
-                        logger.warning("Se perdió conexión con TCP PLC, intentando reconectar...")
-                        client.connect()
-                else:
-                    logger.warning(f"La API de Visión respondió con un error HTTP: {response.status_code}")
-                    
-            except requests.exceptions.RequestException as e:
-                logger.error(f"No hay respuesta de Visión (API de Inteligencia Artificial apagada o inalcanzable).")
-            except Exception as e:
-                logger.error(f"Error principal inesperado en bucle PLC: {e}")
+                    # Enviamos
+                    exito = enviar_modbus_socket(s, m_number, deberia_estar_encendido)
+                    if not exito:
+                        logger.warning(f"Error enviando comando para M{m_number}")
                 
-            # Descansar hasta la próxima lectura
-            time.sleep(POLL_INTERVAL_SEC)
-            
-    except KeyboardInterrupt:
-        logger.info("Ciclo interrumpido manualmente por el usuario. Deteniendo comunicación.")
-    finally:
-        logger.info("Cerrando conexión de red Modbus con el PLC...")
-        client.close()
+            # 3. Guardamos el estado procesado
+            ultimo_off_list_procesado = current_off_list.copy()
+            logger.info("PLC sincronizado con éxito.")
+
+        except Exception as e:
+            logger.error(f"Falla en el ciclo de monitoreo: {e}. Reintentando...")
+            time.sleep(2)
+        
+        time.sleep(POLL_INTERVAL_SEC)
 
 if __name__ == "__main__":
     main()
