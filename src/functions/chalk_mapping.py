@@ -18,6 +18,8 @@ from abc import ABC, abstractmethod
 from typing import List, Dict, Tuple, Optional, Any
 from src.functions.analyzer import RoboflowAnalyzer, ContourAnalyzer
 from src.functions.mongo_connector import MongoConnector
+from src.core.process_correlator import ProcessCorrelator
+import src.core.geometry_validator as validator
 
 class FurnaceState(ABC):
     @abstractmethod
@@ -134,6 +136,9 @@ class ChalkMappingSystem:
             print(f"Error inicializando MongoDB: {e}")
             self.mongo = None
 
+        # 6. Inicializar el correlacionador de procesos
+        self.correlator = ProcessCorrelator()
+
     def _load_config(self, path):
         if not os.path.exists(path):
             print(f"ADVERTENCIA: {path} no encontrado. Creando configuración básica.")
@@ -200,6 +205,10 @@ class ChalkMappingSystem:
         k_inertia = params.get('thermal_inertia_constant', 0.5)
         min_stop = params.get('min_stop_distance_mm', 2.0)
         
+        # --- RASTREO FIFO Y TELEMETRÍA (PC1 -> CURVADO) ---
+        # El correlador consulta su propia telemetría vía SQL pool
+        self.correlator.run_tracking_cycle()
+        
         # 1. ACTUALIZAR MEMORIA Y CÁLCULO DE VELOCIDAD (Derivada precisa)
         self.global_state["cameras"][camera_id] = {"chalks": chalks, "reflections": reflections, "timestamp": now_ts}
         
@@ -231,11 +240,23 @@ class ChalkMappingSystem:
                 c_dist = next((r['dist_mm'] for r in reflections if i in r['pair']), 0)
                 braking_dist = final_thresh + min_stop + (max(0, velocity) * k_inertia)
                 
+                # --- ASOCIACIÓN DE ID PIEZA (JSON) ---
+                tipo = validator.get_current_metadata().get("tipo_cargue", "ESTANDAR")
+                loading_info = self.config.get("loading_types", {}).get(tipo, {})
+                id_pieza = "DESCONOCIDO"
+                if loading_info:
+                    for piece in loading_info.get("pieces", []):
+                        # Tolerancia de 300mm para asociar tiza a pieza
+                        if abs(gx - piece['x_origin']) < 300:
+                            id_pieza = piece['id_pieza']
+                            break
+
                 global_chalks.append({
                     'id': f"{cam_id}_{c['id']}",
                     'gx': gx, 'gz': gz,
                     'ref_dist': c_dist,
                     'velocity_mm_s': velocity,
+                    'id_pieza': id_pieza,
                     'needs_local_brake': c_dist <= braking_dist and c_dist > final_thresh
                 })
         
@@ -291,8 +312,13 @@ class ChalkMappingSystem:
                      "off_list": off_list,
                      "extra_data": extra_data,
                      "metrics": self.global_state["last_decision"]["processed_metrics"],
-                     "num_chalks": len(global_chalks)
+                     "num_chalks": len(global_chalks),
+                     "global_chalks": global_chalks 
                  }
+                 
+                 # Sincronizar datos de correlacion (Cargues y Cola FIFO)
+                 document = self.correlator.sync_log_entry(document)
+                 
                  self.mongo.insert_single_document(document)
              except Exception as e:
                  print(f"Error al guardar trazabilidad en Mongo: {e}")
