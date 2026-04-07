@@ -14,6 +14,7 @@ import time
 from typing import Tuple, List, Dict
 import src.functions.geometry as geom
 import src.functions.visualizer as viz
+from src.functions.geometry_validator import ChalkGeometryValidator
 
 # Importar ultralytics opcional
 try:
@@ -54,6 +55,11 @@ class BaseAnalyzer:
         self.cam_focal_length_mm = 4.3
         self.cam_sensor_height_mm = 4.5
         self.max_depth_limit_mm = 2337.0
+        
+        # Validacion de Geometria de Cargues
+        self.geometry_validator = ChalkGeometryValidator()
+        self.loading_id = None
+        self.camera_x_window = [0.0, 2900.0] # Default total width
         
         # Atributos de Control Predictivo
         self.prev_time = None
@@ -122,6 +128,57 @@ class BaseAnalyzer:
                 self.depth_engine = None
         else:
             print("Módulo DepthEstimator no encontrado.")
+
+    def _get_pixel_roi(self, target_x_mm: float, target_z_mm: float, tolerance_mm: float, image_shape: Tuple[int, int]) -> Tuple[int, int, int, int]:
+        """Convierte una coordenada real (mm) a un rectangulo de pixeles (x1, y1, x2, y2)."""
+        h, w = image_shape[:2]
+        x_min_cam, x_max_cam = self.camera_x_window
+        
+        # Invertir la formula de map_to_global: relative_x = (x_global - x_min) / (x_max - x_min)
+        rel_x = (target_x_mm - x_min_cam) / (x_max_cam - x_min_cam)
+        cx_px = rel_x * w
+        
+        # Para Z, usamos una aproximacion o lo dejamos libre si no hay mapa de profundidad previo
+        # Pero aqui necesitamos ROI en la imagen 2D. 
+        # La tolerancia en pixeles depende de la profundidad (Z).
+        # Usamos pinhole inverso para estimar el tamaño de la tolerancia en pixeles
+        # pixels = (mm * f_px) / distance_mm
+        f_px = (self.cam_focal_length_mm * h) / self.cam_sensor_height_mm
+        tol_px = (tolerance_mm * f_px) / target_z_mm if target_z_mm > 0 else 100
+        
+        x1 = int(max(0, cx_px - tol_px))
+        x2 = int(min(w, cx_px + tol_px))
+        # Y queda mas libre o centrado segun el modelo de camara (usualmente las tizas estan en el centro Y)
+        y1, y2 = 0, h 
+        
+        return (x1, y1, x2, y2)
+
+    def _is_contour_in_loading_rois(self, contour: np.ndarray, image_shape: Tuple[int, int]) -> bool:
+        """Verifica si un contorno cae dentro de alguna de las ROIs calculadas dinamicamente."""
+        if not self.loading_id: return True # Modo libre
+        
+        # Obtener mapa de piezas para el cargue actual
+        pieces = self.geometry_validator.get_dynamic_loading_map(self.loading_id)
+        if not pieces: return True
+        
+        cx, cy = self._get_contour_center(contour)
+        h, w = image_shape[:2]
+        
+        # Ver si el centro del contorno esta dentro de alguna ROI proyectada
+        for piece in pieces:
+            # Hit-test en espacio real (ya que tenemos cx, cy en pixeles)
+            gx = self._get_global_x(cx, w)
+            # Para Z no tenemos profundidad aun, asi que solo validamos X por ahora en el ROI preventivo
+            # o usamos la tolerancia adaptativa
+            
+            target_x = piece['x_target']
+            width_mm = piece.get('width_mm', 0)
+            base_tol = self.geometry_validator._load_config().get("control_params", {}).get("loading_tolerance_mm", 50.0)
+            adapted_tol = base_tol + (width_mm * 0.15) # ROI mas amplia
+            
+            if abs(gx - target_x) <= adapted_tol:
+                return True
+        return False
 
     def set_reference_width(self, width_mm: float):
         self.known_width_mm = width_mm
@@ -199,6 +256,10 @@ class BaseAnalyzer:
         if not pairs: return
         candidates = []
         for pair in pairs:
+            # FILTRADO DE CARGUE: Ignorar detecciones validadas como ruido por profundidad
+            if self.detections[pair[0]].get('is_noise') or self.detections[pair[1]].get('is_noise'):
+                continue
+                
             res = self._calculate_pair_distance(pair)
             if res[2] != float('inf'): candidates.append(res)
         candidates.sort(key=lambda x: x[2])
@@ -351,11 +412,13 @@ class BaseAnalyzer:
             self.prev_time = None
             self.prev_dist_mm = None
 
-    def set_camera_params(self, distance_mm: float, focal_length_mm: float = 4.3, sensor_height_mm: float = 4.5, max_depth_limit_mm: float = 2337.0):
+    def set_camera_params(self, distance_mm: float, focal_length_mm: float = 4.3, sensor_height_mm: float = 4.5, max_depth_limit_mm: float = 2337.0, x_window: List[float] = None):
         self.cam_distance_mm = distance_mm
         self.cam_focal_length_mm = focal_length_mm
         self.cam_sensor_height_mm = sensor_height_mm
         self.max_depth_limit_mm = max_depth_limit_mm
+        if x_window:
+            self.camera_x_window = x_window
 
     def calibrate_with_depth_map(self, image_height_px):
         if not self.contours or not self.detections: return
@@ -387,37 +450,49 @@ class BaseAnalyzer:
                     self.depth_error_count += 1
             else:
                 self.depth_error_count = 0
+
+        # --- PREPARACIÓN DE CANDIDATOS PARA EMPAREJAMIENTO RELATIVO ---
+        candidates_to_match = []
         for det in self.detections:
             cnt = det.get('contour')
             if cnt is None: continue
             
-            # --- SELECCIÓN DE LÓGICA DE PROFUNDIDAD ---
-            
-            # MODO 2: PROFUNDIDAD FIJA (Manual)
+            # 1. Calculamos profundidad base (IA o Fija)
             if self.use_fixed_depth:
-                det['z_depth'] = (self.cam_distance_mm * self.depth_factor) + self.depth_bias_mm
-                continue
-                
-            # FALLBACK O IA ESTÁNDAR:
-            cx, cy = self._get_contour_center(cnt)
-            val = self._get_depth_average(cx, cy)
-            
-            if val > 0:
-                if avg_const:
-                    z_est = (val * avg_const) if is_metric else (avg_const / val)
-                else:
-                    # Fallback: Usar cam_distance_mm como referencia en el centro
-                    h_m, w_m = self.depth_map.shape
-                    c_val = self.depth_map[h_m//2, w_m//2]
-                    if c_val > 0:
-                        z_est = self.cam_distance_mm * (val / c_val) if is_metric else self.cam_distance_mm * (c_val / val)
-                    else:
-                        z_est = self.cam_distance_mm
+                z_raw = self.cam_distance_mm
             else:
-                z_est = self.cam_distance_mm
+                cx_local, cy_local = self._get_contour_center(cnt)
+                val = self._get_depth_average(cx_local, cy_local)
+                if val > 0:
+                    if avg_const:
+                        z_raw = (val * avg_const) if is_metric else (avg_const / val)
+                    else:
+                        h_m, w_m = self.depth_map.shape
+                        c_val = self.depth_map[h_m//2, w_m//2]
+                        z_raw = self.cam_distance_mm * (val / c_val) if is_metric and c_val > 0 else self.cam_distance_mm
+                else:
+                    z_raw = self.cam_distance_mm
 
-            # ASIGNACIÓN DE PROFUNDIDAD ESTIMADA (Como base para ranking o métrica)
-            det['z_depth'] = (z_est * self.depth_factor) + self.depth_bias_mm
+            # 2. Registramos posicion Global X
+            cx, cy = self._get_contour_center(cnt)
+            gx = self._get_global_x(cx, w_map)
+            
+            det['z_raw'] = (z_raw * self.depth_factor) + self.depth_bias_mm
+            det['global_x'] = gx
+            candidates_to_match.append(det)
+
+        # 3. EJECUTAR EMPAREJAMIENTO POR RANKING (Jerarquia de Piezas)
+        # En lugar de rechazar por valor absoluto, asignamos por cercania relativa
+        self.geometry_validator.match_detections_by_hierarchy(candidates_to_match, self.loading_id)
+        
+        # 4. APLICACIÓN DE Z_TARGET (Anclaje de Metrologia)
+        for det in candidates_to_match:
+            if not det.get('is_noise', False):
+                # Usamos el z_target como ancla para evitar fluctuaciones de la IA en la medida final
+                det['z_depth'] = det.get('z_target', det['z_raw'])
+            else:
+                det['z_depth'] = None
+
 
     def get_depth_map_image(self, target_shape=None, original_image=None):
         return viz.visualize_depth_map(self.depth_map, target_shape, original_image)
@@ -427,6 +502,11 @@ class BaseAnalyzer:
         calibrated_dist = (dist * self.depth_factor) + self.depth_bias_mm if distance_mm_override is None else dist
         h_px = min(image_shape[0], image_shape[1]) 
         return geom.pixels_to_mm_pinhole(pixels, h_px, calibrated_dist, self.cam_focal_length_mm, self.cam_sensor_height_mm)
+
+    def _get_global_x(self, local_x_px: float, image_width: int) -> float:
+        """Convierte pixel X local de la camara a milimetros globales en el horno."""
+        x_min, x_max = self.camera_x_window
+        return x_min + (local_x_px / image_width) * (x_max - x_min)
 
 class RoboflowAnalyzer(BaseAnalyzer):
     def __init__(self, api_key: str, model_id: str):
@@ -462,6 +542,14 @@ class RoboflowAnalyzer(BaseAnalyzer):
                     cnt = np.array([[[int(x-w/2), int(y-h/2)]], [[int(x+w/2), int(y-h/2)]], [[int(x+w/2), int(y+h/2)]], [[int(x-w/2), int(y+h/2)]]], dtype=np.int32)
                 self.contours.append(cnt)
                 self.detections.append({'class': class_name, 'confidence': confidence, 'contour': cnt})
+
+        # FILTRADO DE BUSQUEDA (ROI DINAMICO): Ignorar lo que esta fuera de las zonas SQL
+        if self.loading_id:
+            valid_indices = [i for i, cnt in enumerate(self.contours) if self._is_contour_in_loading_rois(cnt, image.shape)]
+            self.contours = [self.contours[i] for i in valid_indices]
+            self.detections = [self.detections[i] for i in valid_indices]
+            if len(valid_indices) < len(self.contours):
+                logging.info(f"ROI Dinamico: Se descartaron {len(self.contours) - len(valid_indices)} detecciones fuera de zona.")
 
         if task_type == 'resistencias':
              self.contours.sort(key=lambda c: cv2.boundingRect(c)[0])
@@ -508,6 +596,12 @@ class ContourAnalyzer(BaseAnalyzer):
         mask = self.create_combined_mask(image)
         p_mask = self.process_mask(mask)
         self.find_contours_traditional(p_mask)
+        
+        # FILTRADO DE BUSQUEDA (ROI DINAMICO): Hidratacion de coordenadas preventivas
+        if self.loading_id:
+            self.contours = [cnt for cnt in self.contours if self._is_contour_in_loading_rois(cnt, image.shape)]
+            self.detections = [{'class': 'tiza', 'contour': cnt} for cnt in self.contours]
+            
         self.calculate_distances(image.shape, validation_dt=validation_dt)
         res_img = self.draw_results(image)
         return (res_img, mask, p_mask) if return_intermediates else res_img
@@ -530,6 +624,12 @@ class RTDETRAnalyzer(BaseAnalyzer):
                 for box in res.boxes.xyxy:
                     x1, y1, x2, y2 = map(int, box[:4])
                     self.contours.append(np.array([[[x1, y1]],[[x2, y1]],[[x2, y2]],[[x1, y2]]], dtype=np.int32))
+                    
+        # FILTRADO DE BUSQUEDA (ROI DINAMICO)
+        if self.loading_id:
+            self.contours = [cnt for cnt in self.contours if self._is_contour_in_loading_rois(cnt, image.shape)]
+            self.detections = [{'class': 'tiza', 'contour': cnt} for cnt in self.contours]
+
         self.contours.sort(key=cv2.contourArea, reverse=True)
         self.calculate_distances(image.shape, validation_dt=validation_dt)
         return self.draw_results(image)
