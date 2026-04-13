@@ -1,0 +1,19 @@
+version: '3.8'
+
+services:
+  api_bridge:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sf_curvado_api_bridge
+    ports:
+      - "8310:8310"
+    volumes:
+      - .:/app
+    # Cargar automáticamente las variables de entorno desde .env
+    env_file:
+      - .env
+    environment:
+      - PYTHONUNBUFFERED=1
+    # Asegura que el servicio se reinicie si falla, excepto si se detiene manualmente
+    restart: unless-stopped
